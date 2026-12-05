@@ -1,0 +1,11 @@
+#version 450
+layout(local_size_x=8) in;
+layout(push_constant,std430) uniform Push { layout(offset=128) uvec4 data[8]; } pc;
+layout(set=0,binding=0,std430) buffer Results { uvec4 data[]; } result;
+void main() {
+    uint lane=gl_LocalInvocationID.x;
+    for (uint j=0u;j<8u;j++) {
+        uint i=(j+lane)&7u;
+        result.data[lane*8u+i]=pc.data[i];
+    }
+}

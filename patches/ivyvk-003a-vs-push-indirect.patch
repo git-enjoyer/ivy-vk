@@ -1,0 +1,59 @@
+diff --git a/src/intel/vulkan_hasvk/anv_pipeline.c b/src/intel/vulkan_hasvk/anv_pipeline.c
+--- a/src/intel/vulkan_hasvk/anv_pipeline.c
++++ b/src/intel/vulkan_hasvk/anv_pipeline.c
+@@ -29,6 +29,7 @@
+ 
+ #include "util/mesa-blake3.h"
+ #include "util/os_time.h"
++#include "util/os_misc.h"
+ #include "common/intel_compute_slm.h"
+ #include "common/intel_l3_config.h"
+ #include "common/intel_sample_positions.h"
+@@ -364,6 +365,14 @@
+    struct anv_shader_bin *bin;
+ };
+ 
++/* IvyVK: keep the experimental workaround local to HASVK on Ivy Bridge. */
++static bool
++ivyvk_lower_indirect_vs_push(const struct anv_physical_device *pdevice)
++{
++   return pdevice->info.platform == INTEL_PLATFORM_IVB &&
++          debug_get_bool_option("IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT", false);
++}
++
+ static void
+ anv_pipeline_hash_graphics(struct anv_graphics_pipeline *pipeline,
+                            struct anv_pipeline_layout *layout,
+@@ -375,6 +384,10 @@
+ 
+    _mesa_blake3_update(&ctx, &pipeline->view_mask,
+                      sizeof(pipeline->view_mask));
++
++   const bool lower_vs_push =
++      ivyvk_lower_indirect_vs_push(pipeline->base.device->physical);
++   _mesa_blake3_update(&ctx, &lower_vs_push, sizeof(lower_vs_push));
+ 
+    if (layout)
+       _mesa_blake3_update(&ctx, layout->blake3, sizeof(layout->blake3));
+@@ -500,6 +513,21 @@
+ 
+    NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_global,
+             nir_address_format_64bit_global);
++   /* The Ivy Bridge vec4 vertex backend can miscompile indirect uniform
++    * reads. Lower client push-constant derefs before explicit IO turns
++    * them into uniform loads. Leave UBOs and other shader stages alone.
++    */
++   if (nir->info.stage == MESA_SHADER_VERTEX &&
++       ivyvk_lower_indirect_vs_push(pdevice)) {
++      bool progress = false;
++      NIR_PASS(progress, nir, nir_lower_indirect_derefs_to_if_else_trees,
++               nir_var_mem_push_const, UINT32_MAX);
++      if (progress) {
++         fprintf(stderr, "IvyVK: lowered indirect vertex push constants\n");
++         NIR_PASS(_, nir, nir_opt_dce);
++      }
++   }
++
+    NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_push_const,
+             nir_address_format_32bit_offset);
+ 

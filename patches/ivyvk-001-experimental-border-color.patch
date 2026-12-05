@@ -1,0 +1,83 @@
+diff --git a/src/intel/vulkan_hasvk/anv_device.c b/src/intel/vulkan_hasvk/anv_device.c
+index e3aeabb..01337be 100644
+--- a/src/intel/vulkan_hasvk/anv_device.c
++++ b/src/intel/vulkan_hasvk/anv_device.c
+@@ -164,6 +164,16 @@ static const struct vk_instance_extension_table instance_extensions = {
+ #endif
+ };
+ 
++/* Experimental Ivy Bridge sampler probe.  Do not advertise this extension
++ * by default: integer and format-specific sampling semantics are unverified.
++ */
++static bool
++ivyvk_probe_custom_border_color(const struct anv_physical_device *device)
++{
++   return device->info.platform == INTEL_PLATFORM_IVB &&
++          debug_get_bool_option("IVYVK_EXPERIMENTAL_BORDER_COLOR", false);
++}
++
+ static void
+ get_device_extensions(const struct anv_physical_device *device,
+                       struct vk_device_extension_table *ext)
+@@ -258,7 +268,8 @@ get_device_extensions(const struct anv_physical_device *device,
+       .EXT_calibrated_timestamps             = device->has_reg_timestamp,
+       .EXT_color_write_enable                = true,
+       .EXT_conditional_rendering             = device->info.verx10 >= 75,
+-      .EXT_custom_border_color               = device->info.ver >= 8,
++      .EXT_custom_border_color               = device->info.ver >= 8 ||
++                                               ivyvk_probe_custom_border_color(device),
+       .EXT_debug_marker                      = true,
+       .EXT_depth_clamp_zero_one              = true,
+       .EXT_depth_clamp_control               = true,
+@@ -500,7 +511,7 @@ get_features(const struct anv_physical_device *pdevice,
+       .inheritedConditionalRendering = pdevice->info.verx10 >= 75,
+ 
+       /* VK_EXT_custom_border_color */
+-      .customBorderColors = pdevice->info.ver >= 8,
++      .customBorderColors = pdevice->vk.supported_extensions.EXT_custom_border_color,
+       .customBorderColorWithoutFormat = pdevice->info.ver >= 8,
+ 
+       /* VK_EXT_depth_clamp_zero_one */
+@@ -2596,7 +2607,7 @@ VkResult anv_CreateDevice(
+    if (result != VK_SUCCESS)
+       goto fail_general_state_pool;
+ 
+-   if (device->info->ver >= 8) {
++   if (device->physical->vk.supported_extensions.EXT_custom_border_color) {
+       /* The border color pointer is limited to 24 bits, so we need to make
+        * sure that any such color used at any point in the program doesn't
+        * exceed that limit.
+@@ -2730,7 +2741,7 @@ VkResult anv_CreateDevice(
+  fail_instruction_state_pool:
+    anv_state_pool_finish(&device->instruction_state_pool);
+  fail_dynamic_state_pool:
+-   if (device->info->ver >= 8)
++   if (device->physical->vk.supported_extensions.EXT_custom_border_color)
+       anv_state_reserved_pool_finish(&device->custom_border_colors);
+    anv_state_pool_finish(&device->dynamic_state_pool);
+  fail_general_state_pool:
+@@ -2782,7 +2793,7 @@ void anv_DestroyDevice(
+    /* We only need to free these to prevent valgrind errors.  The backing
+     * BO will go away in a couple of lines so we don't actually leak.
+     */
+-   if (device->info->ver >= 8)
++   if (device->physical->vk.supported_extensions.EXT_custom_border_color)
+       anv_state_reserved_pool_finish(&device->custom_border_colors);
+    anv_state_pool_free(&device->dynamic_state_pool, device->border_colors);
+    anv_state_pool_free(&device->dynamic_state_pool, device->slice_hash);
+diff --git a/src/intel/vulkan_hasvk/genX_state.c b/src/intel/vulkan_hasvk/genX_state.c
+index 9f4c974..1b8d78e 100644
+--- a/src/intel/vulkan_hasvk/genX_state.c
++++ b/src/intel/vulkan_hasvk/genX_state.c
+@@ -405,7 +405,10 @@ VkResult genX(CreateSampler)(
+                             pCreateInfo->borderColor *
+                             border_color_stride;
+    } else {
+-      assert(GFX_VER >= 8);
++      /* The Ivy Bridge probe uses the existing 64-byte-aligned state layout.
++       * The raw color representation is a hypothesis, not a validated feature.
++       */
++      assert(device->physical->vk.supported_extensions.EXT_custom_border_color);
+       sampler->custom_border_color =
+          anv_state_reserved_pool_alloc(&device->custom_border_colors);
+       border_color_offset = sampler->custom_border_color.offset;

@@ -1,0 +1,243 @@
+diff --git a/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp b/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp
+index b0b3398..2826219 100644
+--- a/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp
++++ b/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp
+@@ -16,6 +16,11 @@ class cmod_propagation_vec4_test : public ::testing::Test {
+    virtual void SetUp();
+    virtual void TearDown();
+ 
++protected:
++   enum class predicate_use { before_retest, after_retest, previous_value };
++   void check_cross_mask_retest(unsigned producer_mask, unsigned retest_mask,
++                               predicate_use use);
++
+ public:
+    struct elk_compiler *compiler;
+    struct elk_compile_params params;
+@@ -781,6 +786,126 @@ TEST_F(cmod_propagation_vec4_test, cmp_mov_vec4)
+    EXPECT_EQ(ELK_CONDITIONAL_GE, instruction(block0, 0)->conditional_mod);
+ }
+ 
++void
++cmod_propagation_vec4_test::check_cross_mask_retest(unsigned producer_mask,
++                                                   unsigned retest_mask,
++                                                   predicate_use use)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg input(v, glsl_ivec4_type());
++   const src_reg threshold(v, glsl_ivec4_type());
++   const src_reg zero(elk_imm_d(0));
++   const dst_reg result(v, glsl_ivec4_type());
++   const dst_reg boolean = writemask(dst_reg(v, glsl_ivec4_type()), producer_mask);
++   const src_reg value = swizzle(src_reg(boolean), elk_swizzle_for_mask(producer_mask));
++   const dst_reg null_retest = writemask(bld.null_reg_d(), retest_mask);
++   const enum elk_predicate producer_pred = producer_mask == WRITEMASK_X ?
++      ELK_PREDICATE_ALIGN16_REPLICATE_X : ELK_PREDICATE_ALIGN16_REPLICATE_Y;
++   const enum elk_predicate retest_pred = retest_mask == WRITEMASK_X ?
++      ELK_PREDICATE_ALIGN16_REPLICATE_X : ELK_PREDICATE_ALIGN16_REPLICATE_Y;
++
++   vec4_instruction *previous = nullptr;
++   if (use == predicate_use::previous_value)
++      previous = bld.CMP(null_retest, input, zero, ELK_CONDITIONAL_L);
++
++   vec4_instruction *producer = bld.CMP(boolean, input, threshold, ELK_CONDITIONAL_Z);
++   vec4_instruction *intervening = nullptr;
++   if (use == predicate_use::before_retest)
++      intervening = set_predicate(producer_pred,
++                                  bld.SEL(writemask(result, producer_mask), input, threshold));
++   if (use == predicate_use::previous_value)
++      intervening = set_predicate(retest_pred,
++                                  bld.SEL(writemask(dst_reg(v, glsl_ivec4_type()), retest_mask),
++                                          input, threshold));
++
++   vec4_instruction *retest = bld.CMP(null_retest, value, zero, ELK_CONDITIONAL_NZ);
++   vec4_instruction *after = nullptr;
++   if (use == predicate_use::after_retest)
++      after = set_predicate(producer_pred,
++                            bld.SEL(writemask(result, producer_mask), input, threshold));
++   vec4_instruction *selected = set_predicate(retest_pred,
++      bld.SEL(writemask(result, retest_mask), input, threshold));
++   vec4_instruction *data_use = bld.MOV(writemask(result, WRITEMASK_Z), value);
++
++   v->calculate_cfg();
++   elk_bblock_t *block = v->cfg->blocks[0];
++   EXPECT_FALSE(cmod_propagation(v));
++
++   EXPECT_TRUE(producer->dst.equals(boolean));
++   EXPECT_TRUE(producer->src[0].equals(input));
++   EXPECT_TRUE(producer->src[1].equals(threshold));
++   EXPECT_EQ(ELK_CONDITIONAL_Z, producer->conditional_mod);
++   EXPECT_TRUE(retest->dst.equals(null_retest));
++   EXPECT_TRUE(retest->src[0].equals(value));
++   EXPECT_TRUE(retest->src[1].equals(zero));
++   EXPECT_EQ(ELK_CONDITIONAL_NZ, retest->conditional_mod);
++   EXPECT_TRUE(data_use->src[0].equals(value));
++   EXPECT_EQ(retest_pred, selected->predicate);
++   if (intervening)
++      EXPECT_EQ(use == predicate_use::previous_value ? retest_pred : producer_pred,
++                intervening->predicate);
++   if (after)
++      EXPECT_EQ(producer_pred, after->predicate);
++
++   int ip = 0;
++   for (auto *inst : {previous, producer, intervening, retest, after, selected, data_use}) {
++      if (inst) {
++         ASSERT_LE(ip, block->end_ip);
++         EXPECT_EQ(inst, instruction(block, ip++));
++      }
++   }
++   EXPECT_EQ(ip - 1, block->end_ip);
++}
++
++TEST_F(cmod_propagation_vec4_test, cmp_retest_y_to_x_intervening_y_read)
++{
++   check_cross_mask_retest(WRITEMASK_Y, WRITEMASK_X, predicate_use::before_retest);
++}
++
++TEST_F(cmod_propagation_vec4_test, cmp_retest_y_to_x_later_y_read)
++{
++   check_cross_mask_retest(WRITEMASK_Y, WRITEMASK_X, predicate_use::after_retest);
++}
++
++TEST_F(cmod_propagation_vec4_test, cmp_retest_y_to_x_intervening_x_read)
++{
++   check_cross_mask_retest(WRITEMASK_Y, WRITEMASK_X, predicate_use::previous_value);
++}
++
++TEST_F(cmod_propagation_vec4_test, cmp_retest_x_to_y_intervening_x_read)
++{
++   check_cross_mask_retest(WRITEMASK_X, WRITEMASK_Y, predicate_use::before_retest);
++}
++
++TEST_F(cmod_propagation_vec4_test, cmp_retest_same_y_mask)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg input(v, glsl_ivec4_type());
++   const src_reg zero(elk_imm_d(0));
++   const dst_reg boolean = writemask(dst_reg(v, glsl_ivec4_type()), WRITEMASK_Y);
++   const src_reg value = swizzle(src_reg(boolean), ELK_SWIZZLE_YYYY);
++   const dst_reg result = writemask(dst_reg(v, glsl_ivec4_type()), WRITEMASK_Y);
++
++   vec4_instruction *producer = bld.CMP(boolean, input, zero, ELK_CONDITIONAL_Z);
++   bld.CMP(writemask(bld.null_reg_d(), WRITEMASK_Y), value, zero, ELK_CONDITIONAL_NZ);
++   vec4_instruction *select = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_Y,
++                                           bld.SEL(result, input, zero));
++   vec4_instruction *data_use = bld.MOV(writemask(result, WRITEMASK_X), value);
++
++   v->calculate_cfg();
++   elk_bblock_t *block = v->cfg->blocks[0];
++   EXPECT_TRUE(cmod_propagation(v));
++
++   ASSERT_EQ(2, block->end_ip);
++   EXPECT_EQ(producer, instruction(block, 0));
++   EXPECT_EQ(select, instruction(block, 1));
++   EXPECT_EQ(data_use, instruction(block, 2));
++   EXPECT_TRUE(producer->dst.equals(boolean));
++   EXPECT_EQ(ELK_CONDITIONAL_Z, producer->conditional_mod);
++   EXPECT_EQ(ELK_PREDICATE_ALIGN16_REPLICATE_Y, select->predicate);
++   EXPECT_TRUE(data_use->src[0].equals(value));
++}
++
+ TEST_F(cmod_propagation_vec4_test, mul_cmp_different_channels_vec4)
+ {
+    const vec4_builder bld = vec4_builder(v).at_end();
+diff --git a/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp b/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp
+index 8f847d9..78219b7 100644
+--- a/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp
++++ b/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp
+@@ -132,8 +132,8 @@ opt_cmod_propagation_local(elk_bblock_t *block, vec4_visitor *v)
+                break;
+             }
+ 
+-            /* If scan_inst is a CMP that produces a single value and inst is
+-             * a CMP.NZ that consumes only that value, remove inst.
++            /* A nonzero retest of a single-channel CMP result is redundant
++             * when it writes the same flag channel.
+              */
+             if (inst->conditional_mod == ELK_CONDITIONAL_NZ &&
+                 (inst->src[0].type == ELK_REGISTER_TYPE_D ||
+@@ -149,78 +149,12 @@ opt_cmod_propagation_local(elk_bblock_t *block, vec4_visitor *v)
+                   scan_inst->dst.writemask == WRITEMASK_Z) ||
+                  (inst->src[0].swizzle == ELK_SWIZZLE_WWWW &&
+                   scan_inst->dst.writemask == WRITEMASK_W))) {
+-               if (inst->dst.writemask != scan_inst->dst.writemask) {
+-                  src_reg temp(v, glsl_vec4_type(), 1);
+-
+-                  /* Given a sequence like:
+-                   *
+-                   *    cmp.ge.f0(8)  g21<1>.zF      g20<4>.xF      g18<4>.xF
+-                   *    ...
+-                   *    cmp.nz.f0(8)  null<1>D       g21<4>.zD      0D
+-                   *
+-                   * Replace it with something like:
+-                   *
+-                   *    cmp.ge.f0(8)  g22<1>.zF      g20<4>.xF      g18<4>.xF
+-                   *    mov(8)        g21<1>.xF      g22<1>.zzzzF
+-                   *
+-                   * The added MOV will most likely be removed later.  In the
+-                   * worst case, it should be cheaper to schedule.
+-                   */
+-                  temp.swizzle = elk_swizzle_for_mask(inst->dst.writemask);
+-                  temp.type = scan_inst->src[0].type;
+-
+-                  vec4_instruction *mov = v->MOV(scan_inst->dst, temp);
+-
+-                  /* Modify the source swizzles on scan_inst.  If scan_inst
+-                   * was
+-                   *
+-                   *    cmp.ge.f0(8)  g21<1>.zF      g20<4>.wzyxF   g18<4>.yxwzF
+-                   *
+-                   * replace it with
+-                   *
+-                   *    cmp.ge.f0(8)  g21<1>.zF      g20<4>.yyyyF   g18<4>.wwwwF
+-                   */
+-                  unsigned src0_chan;
+-                  unsigned src1_chan;
+-                  switch (scan_inst->dst.writemask) {
+-                  case WRITEMASK_X:
+-                     src0_chan = ELK_GET_SWZ(scan_inst->src[0].swizzle, 0);
+-                     src1_chan = ELK_GET_SWZ(scan_inst->src[1].swizzle, 0);
+-                     break;
+-                  case WRITEMASK_Y:
+-                     src0_chan = ELK_GET_SWZ(scan_inst->src[0].swizzle, 1);
+-                     src1_chan = ELK_GET_SWZ(scan_inst->src[1].swizzle, 1);
+-                     break;
+-                  case WRITEMASK_Z:
+-                     src0_chan = ELK_GET_SWZ(scan_inst->src[0].swizzle, 2);
+-                     src1_chan = ELK_GET_SWZ(scan_inst->src[1].swizzle, 2);
+-                     break;
+-                  case WRITEMASK_W:
+-                     src0_chan = ELK_GET_SWZ(scan_inst->src[0].swizzle, 3);
+-                     src1_chan = ELK_GET_SWZ(scan_inst->src[1].swizzle, 3);
+-                     break;
+-                  default:
+-                     UNREACHABLE("Impossible writemask");
+-                  }
+-
+-                  scan_inst->src[0].swizzle = ELK_SWIZZLE4(src0_chan,
+-                                                           src0_chan,
+-                                                           src0_chan,
+-                                                           src0_chan);
+-
+-                  /* There's no swizzle on immediate value sources. */
+-                  if (scan_inst->src[1].file != IMM) {
+-                     scan_inst->src[1].swizzle = ELK_SWIZZLE4(src1_chan,
+-                                                              src1_chan,
+-                                                              src1_chan,
+-                                                              src1_chan);
+-                  }
+-
+-                  scan_inst->dst = dst_reg(temp);
+-                  scan_inst->dst.writemask = inst->dst.writemask;
+-
+-                  scan_inst->insert_after(block, mov);
+-               }
++               /* Saving the CMP's register result would not preserve its
++                * flag write. Changing the mask drops the original flag
++                * channel and can overwrite the retest channel too early.
++                */
++               if (inst->dst.writemask != scan_inst->dst.writemask)
++                  break;
+ 
+                inst->remove(block);
+                progress = true;

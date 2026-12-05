@@ -1,0 +1,192 @@
+diff --git a/src/intel/vulkan_hasvk/anv_descriptor_set.c b/src/intel/vulkan_hasvk/anv_descriptor_set.c
+index fbe0b32..3a51590 100644
+--- a/src/intel/vulkan_hasvk/anv_descriptor_set.c
++++ b/src/intel/vulkan_hasvk/anv_descriptor_set.c
+@@ -704,10 +704,14 @@ static void
+ blake3_update_immutable_sampler(blake3_hasher *ctx,
+                               const struct anv_sampler *sampler)
+ {
++   /* The experimental lowering also specializes immutable sampler state.
++    * Include its opt-in eligibility in the pipeline layout cache key.
++    */
++   BLAKE3_UPDATE_VALUE(ctx, sampler->ivyvk_int_border_probe);
+    if (!sampler->conversion)
+       return;
+ 
+-   /* The only thing that affects the shader is ycbcr conversion */
++   /* Hash YCbCr conversion state as before. */
+    _mesa_blake3_update(ctx, sampler->conversion,
+                      sizeof(*sampler->conversion));
+ }
+diff --git a/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c b/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c
+index d1da8df..c63c8a0 100644
+--- a/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c
++++ b/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c
+@@ -1146,6 +1146,105 @@ lower_gfx7_tex_swizzle(nir_builder *b, nir_tex_instr *tex, unsigned plane,
+    nir_def_rewrite_uses_after(&tex->def, swiz_tex_res);
+ }
+ 
++/* First proof of concept: immutable combined sampler, 2D integer texture,
++ * compute shader, explicit LOD zero, no offsets.  Do not apply to dynamic
++ * sampler descriptors or other texture operations.  The integer border is
++ * selected before the existing gfx7 component swizzle, just like a sampled
++ * value.  This is not a complete Vulkan sampler emulation.
++ */
++static void
++lower_ivyvk_int_border(nir_builder *b, nir_tex_instr *tex, unsigned plane,
++                       struct apply_pipeline_layout_state *state)
++{
++   if (state->pdevice->info.platform != INTEL_PLATFORM_IVB || plane != 0 ||
++       b->shader->info.stage != MESA_SHADER_COMPUTE ||
++       tex->op != nir_texop_txl || tex->sampler_dim != GLSL_SAMPLER_DIM_2D ||
++       tex->is_array || tex->is_shadow || tex->is_sparse ||
++       tex->texture_non_uniform || tex->sampler_non_uniform ||
++       tex->coord_components != 2 ||
++       tex->def.bit_size != 32 || tex->def.num_components != 4 ||
++       (tex->dest_type != nir_type_int32 && tex->dest_type != nir_type_uint32) ||
++       tex->num_srcs != 4)
++      return;
++
++   int ti = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++   int si = nir_tex_instr_src_index(tex, nir_tex_src_sampler_deref);
++   int ci = nir_tex_instr_src_index(tex, nir_tex_src_coord);
++   int li = nir_tex_instr_src_index(tex, nir_tex_src_lod);
++   if (ti < 0 || si < 0 || ci < 0 || li < 0 ||
++       tex->src[ci].src.ssa->bit_size != 32 ||
++       !nir_src_is_const(tex->src[li].src) ||
++       nir_src_as_uint(tex->src[li].src) != 0)
++      return;
++
++   nir_deref_instr *td = nir_src_as_deref(tex->src[ti].src);
++   nir_deref_instr *sd = nir_src_as_deref(tex->src[si].src);
++   if (td->deref_type != nir_deref_type_var || sd->deref_type != nir_deref_type_var)
++      return;
++
++   nir_variable *tv = nir_deref_instr_get_variable(td);
++   nir_variable *sv = nir_deref_instr_get_variable(sd);
++   if (tv->data.descriptor_set != sv->data.descriptor_set ||
++       tv->data.binding != sv->data.binding)
++      return;
++
++   const struct anv_descriptor_set_binding_layout *binding =
++      &state->layout->set[sv->data.descriptor_set].layout->binding[sv->data.binding];
++   if (binding->type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
++       binding->array_size != 1 || !binding->immutable_samplers ||
++       !binding->immutable_samplers[0]->ivyvk_int_border_probe)
++      return;
++
++   fprintf(stderr, "IvyVK: lowering immutable 2D integer border sample at LOD 0\n");
++   b->cursor = nir_before_instr(&tex->instr);
++   nir_def *coord = tex->src[ci].src.ssa;
++   nir_def *zero = nir_imm_int(b, 0);
++   nir_tex_instr *size = nir_tex_instr_create(b->shader, 2);
++   size->op = nir_texop_txs;
++   size->sampler_dim = GLSL_SAMPLER_DIM_2D;
++   size->dest_type = nir_type_int32;
++   size->src[0] = nir_tex_src_for_ssa(nir_tex_src_texture_deref, &td->def);
++   size->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, zero);
++   nir_def_init(&size->instr, &size->def, 2, 32);
++   nir_builder_instr_insert(b, &size->instr);
++   b->cursor = nir_before_instr(&size->instr);
++   lower_tex_deref(b, size, nir_tex_src_texture_deref,
++                   &size->texture_index, 0, state);
++   b->cursor = nir_before_instr(&tex->instr);
++
++   nir_def *outside = nir_imm_false(b);
++   nir_def *ij[2];
++   for (unsigned c = 0; c < 2; c++) {
++      nir_def *u = nir_channel(b, coord, c);
++      nir_def *dim = nir_channel(b, &size->def, c);
++      nir_def *lo = nir_flt(b, u, nir_imm_float(b, 0.0f));
++      nir_def *hi = nir_fge(b, u, nir_imm_float(b, 1.0f));
++      outside = nir_ior(b, outside, nir_ior(b, lo, hi));
++      /* Clamp the fetch itself to a valid texel, including on the border
++       * path.  Non-finite and exact fixed-point boundary behavior are not
++       * covered by this initial experiment.
++       */
++      nir_def *bounded = nir_fclamp(b, u, nir_imm_float(b, 0.0f),
++                                   nir_imm_float(b, 1.0f));
++      nir_def *scaled = nir_fmul(b, bounded, nir_i2f32(b, dim));
++      ij[c] = nir_imin(b, nir_f2i32(b, scaled), nir_iadd_imm(b, dim, -1));
++   }
++   nir_def *fetch_coord = nir_vec2(b, ij[0], ij[1]);
++   nir_src_rewrite(&tex->src[ci].src, fetch_coord);
++   nir_src_rewrite(&tex->src[li].src, zero);
++   nir_tex_instr_remove_src(tex, si);
++   tex->op = nir_texop_txf;
++   tex->sampler_index = 0;
++
++   /* lower_gfx7_tex_swizzle already inserted its instructions immediately
++    * after tex.  Insert the select ahead of those instructions, then redirect
++    * their uses of the raw fetch result.
++    */
++   b->cursor = nir_after_instr(&tex->instr);
++   nir_def *value = nir_bcsel(b, outside, nir_imm_ivec4(b, 1, 1, 1, 1), &tex->def);
++   nir_def_rewrite_uses_after(&tex->def, value);
++}
++
+ static bool
+ lower_tex(nir_builder *b, nir_tex_instr *tex,
+           struct apply_pipeline_layout_state *state)
+@@ -1158,6 +1257,8 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
+    if (state->pdevice->info.verx10 == 70)
+       lower_gfx7_tex_swizzle(b, tex, plane, state);
+ 
++   lower_ivyvk_int_border(b, tex, plane, state);
++
+    b->cursor = nir_before_instr(&tex->instr);
+ 
+    lower_tex_deref(b, tex, nir_tex_src_texture_deref,
+diff --git a/src/intel/vulkan_hasvk/anv_private.h b/src/intel/vulkan_hasvk/anv_private.h
+index 07996ca..eb9e392 100644
+--- a/src/intel/vulkan_hasvk/anv_private.h
++++ b/src/intel/vulkan_hasvk/anv_private.h
+@@ -3601,6 +3601,9 @@ struct anv_sampler {
+    struct anv_state             bindless_state;
+ 
+    struct anv_state             custom_border_color;
++
++   /* Opt-in, narrowly scoped integer border lowering experiment. */
++   bool                         ivyvk_int_border_probe;
+ };
+ 
+ #define ANV_PIPELINE_STATISTICS_MASK 0x000007ff
+diff --git a/src/intel/vulkan_hasvk/genX_state.c b/src/intel/vulkan_hasvk/genX_state.c
+index 1b8d78e..f063bf9 100644
+--- a/src/intel/vulkan_hasvk/genX_state.c
++++ b/src/intel/vulkan_hasvk/genX_state.c
+@@ -38,6 +38,7 @@
+ #include "vk_standard_sample_locations.h"
+ #include "vk_util.h"
+ #include "vk_format.h"
++#include "util/u_debug.h"
+ 
+ static VkResult
+ init_render_queue_state(struct anv_queue *queue)
+@@ -397,6 +398,26 @@ VkResult genX(CreateSampler)(
+ 
+    sampler->n_planes = 1;
+ 
++   /* Only normalized, nearest, LOD-0 integer opaque-white border samplers
++    * qualify for the first shader-lowering experiment.  Do not alter the
++    * hardware state: other shader operations may still use this sampler.
++    */
++   sampler->ivyvk_int_border_probe =
++      device->info->platform == INTEL_PLATFORM_IVB &&
++      debug_get_bool_option("IVYVK_EXPERIMENTAL_INT_BORDER", false) &&
++      pCreateInfo->pNext == NULL && pCreateInfo->flags == 0 &&
++      pCreateInfo->borderColor == VK_BORDER_COLOR_INT_OPAQUE_WHITE &&
++      pCreateInfo->minFilter == VK_FILTER_NEAREST &&
++      pCreateInfo->magFilter == VK_FILTER_NEAREST &&
++      pCreateInfo->mipmapMode == VK_SAMPLER_MIPMAP_MODE_NEAREST &&
++      pCreateInfo->minLod == 0.0f && pCreateInfo->maxLod == 0.0f &&
++      pCreateInfo->mipLodBias == 0.0f &&
++      !pCreateInfo->anisotropyEnable && !pCreateInfo->compareEnable &&
++      !pCreateInfo->unnormalizedCoordinates &&
++      pCreateInfo->addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER &&
++      pCreateInfo->addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER &&
++      pCreateInfo->addressModeW == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
++
+    uint32_t border_color_stride = GFX_VERx10 == 75 ? 512 : 64;
+    uint32_t border_color_offset;
+    ASSERTED bool has_custom_color = false;

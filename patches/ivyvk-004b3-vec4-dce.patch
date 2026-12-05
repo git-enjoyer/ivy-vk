@@ -1,0 +1,332 @@
+diff --git a/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp b/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp
+index 82244e9..70c3ba9 100644
+--- a/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp
++++ b/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <gtest/gtest.h>
++#include <initializer_list>
+ #include "elk_vec4.h"
+ 
+ using namespace elk;
+@@ -20,6 +21,10 @@ public:
+    struct gl_shader_program *shader_prog;
+    struct elk_vue_prog_data *prog_data;
+    vec4_visitor *v;
++
++   void expect_instructions(std::initializer_list<vec4_instruction *> expected);
++   void check_independent_flags(unsigned first_mask, elk_predicate first_pred,
++                                unsigned second_mask, elk_predicate second_pred);
+ };
+ 
+ class dead_code_eliminate_vec4_visitor : public vec4_visitor
+@@ -115,6 +120,231 @@ dead_code_eliminate(vec4_visitor *v)
+    }
+ }
+ 
++void
++dead_code_eliminate_vec4_test::expect_instructions(
++   std::initializer_list<vec4_instruction *> expected)
++{
++   ASSERT_EQ(v->cfg->num_blocks, 1);
++   auto next = expected.begin();
++   foreach_inst_in_block(vec4_instruction, inst, v->cfg->blocks[0]) {
++      ASSERT_NE(next, expected.end());
++      EXPECT_EQ(inst, *next++);
++   }
++   EXPECT_EQ(next, expected.end());
++}
++
++void
++dead_code_eliminate_vec4_test::check_independent_flags(
++   unsigned first_mask, elk_predicate first_pred,
++   unsigned second_mask, elk_predicate second_pred)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++
++   /* Use null destinations from the start to isolate flag liveness from
++    * the conversion of a dead register destination to null.
++    */
++   auto *first = bld.CMP(writemask(v->dst_null_d(), first_mask),
++                         a, b, ELK_CONDITIONAL_L);
++   auto *second = bld.CMP(writemask(v->dst_null_d(), second_mask),
++                          b, a, ELK_CONDITIONAL_GE);
++   auto *use_first = set_predicate(first_pred,
++      bld.SEL(writemask(out, first_mask), a, b));
++   auto *use_second = set_predicate(second_pred,
++      bld.SEL(writemask(out, second_mask), b, a));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({first, second, use_first, use_second});
++   EXPECT_EQ(first->dst.writemask, first_mask);
++   EXPECT_EQ(second->dst.writemask, second_mask);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, independent_y_then_x_flags)
++{
++   check_independent_flags(WRITEMASK_Y, ELK_PREDICATE_ALIGN16_REPLICATE_Y,
++                           WRITEMASK_X, ELK_PREDICATE_ALIGN16_REPLICATE_X);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, independent_x_then_y_flags)
++{
++   check_independent_flags(WRITEMASK_X, ELK_PREDICATE_ALIGN16_REPLICATE_X,
++                           WRITEMASK_Y, ELK_PREDICATE_ALIGN16_REPLICATE_Y);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, overlapping_flag_masks)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++
++   /* The second comparison overwrites Z but must leave Y live. */
++   auto *first = bld.CMP(writemask(v->dst_null_d(), WRITEMASK_YZ),
++                         a, b, ELK_CONDITIONAL_L);
++   auto *second = bld.CMP(writemask(v->dst_null_d(), WRITEMASK_XZ),
++                          b, a, ELK_CONDITIONAL_GE);
++   auto *use_y = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_Y,
++                               bld.SEL(writemask(out, WRITEMASK_Y), a, b));
++   auto *use_x = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_X,
++                               bld.SEL(writemask(out, WRITEMASK_X), a, b));
++   auto *use_z = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_Z,
++                               bld.SEL(writemask(out, WRITEMASK_Z), a, b));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({first, second, use_y, use_x, use_z});
++   EXPECT_EQ(first->dst.writemask, WRITEMASK_Y);
++   EXPECT_EQ(second->dst.writemask, WRITEMASK_XZ);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, flag_only_x_destination_keeps_its_mask)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg result(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++
++   auto *cmp = bld.CMP(writemask(result, WRITEMASK_X), a, b, ELK_CONDITIONAL_L);
++   auto *use = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_X,
++                             bld.SEL(writemask(out, WRITEMASK_X), a, b));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({cmp, use});
++   EXPECT_TRUE(cmp->dst.is_null());
++   EXPECT_EQ(cmp->dst.writemask, WRITEMASK_X);
++   EXPECT_FALSE(v->dead_code_eliminate());
++   EXPECT_EQ(cmp->dst.writemask, WRITEMASK_X);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, flag_only_destination_keeps_narrowed_mask)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg result(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++
++   auto *cmp = bld.CMP(result, a, b, ELK_CONDITIONAL_L);
++   auto *use = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_X,
++                             bld.SEL(writemask(out, WRITEMASK_X), a, b));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({cmp, use});
++   EXPECT_TRUE(cmp->dst.is_null());
++   EXPECT_EQ(cmp->dst.writemask, WRITEMASK_X);
++   EXPECT_FALSE(v->dead_code_eliminate());
++}
++
++TEST_F(dead_code_eliminate_vec4_test, dead_x_register_result_preserves_earlier_y)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg result(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++
++   auto *first = bld.CMP(writemask(v->dst_null_d(), WRITEMASK_Y),
++                         a, b, ELK_CONDITIONAL_L);
++   auto *second = bld.CMP(writemask(result, WRITEMASK_X), b, a, ELK_CONDITIONAL_GE);
++   auto *use_y = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_Y,
++                               bld.SEL(writemask(out, WRITEMASK_Y), a, b));
++   auto *use_x = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_X,
++                               bld.SEL(writemask(out, WRITEMASK_X), b, a));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({first, second, use_y, use_x});
++   EXPECT_TRUE(second->dst.is_null());
++   EXPECT_EQ(second->dst.writemask, WRITEMASK_X);
++   EXPECT_FALSE(v->dead_code_eliminate());
++   expect_instructions({first, second, use_y, use_x});
++   EXPECT_EQ(first->dst.writemask, WRITEMASK_Y);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, predicated_flag_write_does_not_kill_previous)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++   const dst_reg null_y = writemask(v->dst_null_d(), WRITEMASK_Y);
++
++   auto *first = bld.CMP(writemask(v->dst_null_d(), WRITEMASK_XY),
++                         a, b, ELK_CONDITIONAL_L);
++   /* Read X to conditionally overwrite Y. If the predicate is false, the
++    * consumer must still see the first comparison's Y result.
++    */
++   auto *second = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_X,
++                                bld.CMP(null_y, b, a, ELK_CONDITIONAL_GE));
++   auto *use = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_Y,
++                             bld.SEL(writemask(out, WRITEMASK_Y), a, b));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({first, second, use});
++   EXPECT_EQ(first->dst.writemask, WRITEMASK_XY);
++   EXPECT_EQ(second->dst.writemask, WRITEMASK_Y);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, simd4_flag_write_does_not_kill_simd8_definition)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++   const dst_reg null_y = writemask(v->dst_null_d(), WRITEMASK_Y);
++
++   auto *first = bld.CMP(null_y, a, b, ELK_CONDITIONAL_L);
++   auto *second = bld.group(4, 0).CMP(null_y, b, a, ELK_CONDITIONAL_GE);
++   auto *use = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_Y,
++                             bld.SEL(writemask(out, WRITEMASK_Y), a, b));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({first, second, use});
++   EXPECT_EQ(first->dst.writemask, WRITEMASK_Y);
++   EXPECT_EQ(second->dst.writemask, WRITEMASK_Y);
++}
++
++TEST_F(dead_code_eliminate_vec4_test, eliminates_dead_register_and_flag_results)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg result(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++
++   bld.MOV(result, a);
++   auto *live_y = bld.CMP(writemask(v->dst_null_d(), WRITEMASK_Y),
++                          a, b, ELK_CONDITIONAL_L);
++   bld.CMP(writemask(result, WRITEMASK_X), b, a, ELK_CONDITIONAL_GE);
++   bld.CMP(writemask(v->dst_null_d(), WRITEMASK_Z), b, a, ELK_CONDITIONAL_NZ);
++   auto *use = set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_Y,
++                             bld.SEL(writemask(out, WRITEMASK_Y), a, b));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({live_y, use});
++   EXPECT_FALSE(v->dead_code_eliminate());
++}
++
++TEST_F(dead_code_eliminate_vec4_test, full_flag_mask_kills_all_previous_flags)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg result(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++
++   bld.CMP(v->dst_null_d(), a, b, ELK_CONDITIONAL_L);
++   auto *cmp = bld.CMP(result, b, a, ELK_CONDITIONAL_GE);
++   auto *use = set_predicate(ELK_PREDICATE_NORMAL, bld.SEL(out, a, b));
++
++   dead_code_eliminate(v);
++
++   expect_instructions({cmp, use});
++   EXPECT_TRUE(cmp->dst.is_null());
++   EXPECT_EQ(cmp->dst.writemask, WRITEMASK_XYZW);
++   EXPECT_FALSE(v->dead_code_eliminate());
++}
++
+ TEST_F(dead_code_eliminate_vec4_test, some_dead_channels_all_flags_used)
+ {
+    const vec4_builder bld = vec4_builder(v).at_end();
+diff --git a/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp b/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp
+index 99c8044..2029cab 100644
+--- a/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp
++++ b/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp
+@@ -36,7 +36,7 @@ vec4_visitor::dead_code_eliminate()
+ 
+       foreach_inst_in_block_reverse_safe(vec4_instruction, inst, block) {
+          if ((inst->dst.file == VGRF && !inst->has_side_effects()) ||
+-             (inst->dst.is_null() && inst->writes_flag(devinfo))){
++             (inst->dst.is_null() && inst->writes_flag(devinfo))) {
+             bool result_live[4] = { false };
+             if (inst->dst.file == VGRF) {
+                for (unsigned i = 0; i < DIV_ROUND_UP(inst->size_written, 16); i++) {
+@@ -77,17 +77,26 @@ vec4_visitor::dead_code_eliminate()
+                      flag_mask &= ~(1 << c);
+                }
+ 
+-               if (inst->dst.writemask != (flag_mask | dest_mask)) {
++               const uint8_t live_mask = flag_mask | dest_mask;
++               if (live_mask == 0) {
++                  inst->remove(block);
+                   progress = true;
+-                  inst->dst.writemask = flag_mask | dest_mask;
++                  continue;
++               }
++
++               if (inst->dst.writemask != live_mask) {
++                  progress = true;
++                  inst->dst.writemask = live_mask;
+                }
+ 
+                /* If none of the destination components are read, replace the
+-                * destination register with the NULL register.
++                * destination register with the NULL register without writing
++                * any additional flag components.
+                 */
+-               if (dest_mask == 0) {
++               if (dest_mask == 0 && !inst->dst.is_null()) {
+                   progress = true;
+-                  inst->dst = dst_reg(retype(elk_null_reg(), inst->dst.type));
++                  inst->dst = writemask(dst_reg(retype(elk_null_reg(), inst->dst.type)),
++                                        live_mask);
+                }
+             } else {
+                for (int c = 0; c < 4; c++) {
+@@ -108,17 +117,6 @@ vec4_visitor::dead_code_eliminate()
+             }
+          }
+ 
+-         if (inst->dst.is_null() && inst->writes_flag(devinfo)) {
+-            bool combined_live = false;
+-            for (unsigned c = 0; c < 4; c++)
+-               combined_live |= BITSET_TEST(flag_live, c);
+-
+-            if (!combined_live) {
+-               inst->opcode = ELK_OPCODE_NOP;
+-               progress = true;
+-            }
+-         }
+-
+          if (inst->dst.file == VGRF && !inst->predicate &&
+              !inst->is_align1_partial_write()) {
+             for (unsigned i = 0; i < DIV_ROUND_UP(inst->size_written, 16); i++) {
+@@ -132,8 +130,11 @@ vec4_visitor::dead_code_eliminate()
+          }
+ 
+          if (inst->writes_flag(devinfo) && !inst->predicate && inst->exec_size == 8) {
+-            for (unsigned c = 0; c < 4; c++)
+-               BITSET_CLEAR(flag_live, c);
++            /* Align16 conditional modifiers define only the written channels. */
++            for (unsigned c = 0; c < 4; c++) {
++               if (inst->dst.writemask & (1 << c))
++                  BITSET_CLEAR(flag_live, c);
++            }
+          }
+ 
+          if (inst->opcode == ELK_OPCODE_NOP) {

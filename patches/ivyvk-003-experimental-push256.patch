@@ -1,0 +1,48 @@
+diff --git a/src/intel/vulkan_hasvk/anv_device.c b/src/intel/vulkan_hasvk/anv_device.c
+index 01337be..a87bb0f 100644
+--- a/src/intel/vulkan_hasvk/anv_device.c
++++ b/src/intel/vulkan_hasvk/anv_device.c
+@@ -1006,7 +1006,10 @@ get_properties(const struct anv_physical_device *pdevice,
+       .maxTexelBufferElements                   = 128 * 1024 * 1024,
+       .maxUniformBufferRange                    = (1u << 27),
+       .maxStorageBufferRange                    = MIN2(pdevice->isl_dev.max_buffer_size, UINT32_MAX),
+-      .maxPushConstantsSize                     = MAX_PUSH_CONSTANTS_SIZE,
++      .maxPushConstantsSize                     =
++         (devinfo->platform == INTEL_PLATFORM_IVB &&
++          debug_get_bool_option("IVYVK_EXPERIMENTAL_PUSH256", false)) ?
++         MAX_PUSH_CONSTANTS_SIZE : ANV_BASE_PUSH_CONSTANTS_SIZE,
+       .maxMemoryAllocationCount                 = UINT32_MAX,
+       .maxSamplerAllocationCount                = 64 * 1024,
+       .bufferImageGranularity                   = 1,
+diff --git a/src/intel/vulkan_hasvk/anv_private.h b/src/intel/vulkan_hasvk/anv_private.h
+index eb9e392..9a04ffb 100644
+--- a/src/intel/vulkan_hasvk/anv_private.h
++++ b/src/intel/vulkan_hasvk/anv_private.h
+@@ -208,7 +208,9 @@ struct intel_perf_query_result;
+ #define MAX_RTS          8
+ #define MAX_VIEWPORTS   16
+ #define MAX_SCISSORS    16
+-#define MAX_PUSH_CONSTANTS_SIZE 128
++#define ANV_BASE_PUSH_CONSTANTS_SIZE 128
++/* IvyVK: reserve storage for the experimental 256-byte client block. */
++#define MAX_PUSH_CONSTANTS_SIZE 256
+ #define MAX_DYNAMIC_BUFFERS 16
+ #define MAX_IMAGES 64
+ #define MAX_PUSH_DESCRIPTORS 32 /* Minimum requirement */
+diff --git a/src/intel/vulkan_hasvk/genX_cmd_buffer.c b/src/intel/vulkan_hasvk/genX_cmd_buffer.c
+index d1e5c24..cd1349e 100644
+--- a/src/intel/vulkan_hasvk/genX_cmd_buffer.c
++++ b/src/intel/vulkan_hasvk/genX_cmd_buffer.c
+@@ -2801,7 +2801,11 @@ cmd_buffer_emit_push_constant(struct anv_cmd_buffer *cmd_buffer,
+                    cmd_buffer->device->dynamic_state_pool.block_pool.bo);
+             c.ConstantBody.ReadLength[0] = bind_map->push_ranges[0].length;
+             c.ConstantBody.Buffer[0].bo = NULL;
+-            c.ConstantBody.Buffer[0].offset = buffers[0].offset;
++            /* The shader's uniform offsets are relative to range->start,
++             * not to the start of the entire uploaded structure.
++             */
++            c.ConstantBody.Buffer[0].offset = buffers[0].offset +
++               bind_map->push_ranges[0].start * 32;
+          }
+          assert(bind_map->push_ranges[1].length == 0);
+          assert(bind_map->push_ranges[2].length == 0);

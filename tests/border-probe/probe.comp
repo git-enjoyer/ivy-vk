@@ -1,0 +1,19 @@
+#version 450
+layout(local_size_x=1) in;
+#if KIND == 0
+layout(set=0,binding=0) uniform sampler2D tex;
+#elif KIND == 1
+layout(set=0,binding=0) uniform usampler2D tex;
+#else
+layout(set=0,binding=0) uniform isampler2D tex;
+#endif
+layout(set=0,binding=1,std430) buffer Results { uvec4 data[2]; } result;
+void main() {
+#if KIND == 0
+    result.data[0] = floatBitsToUint(textureLod(tex, vec2(0.5), 0.0));
+    result.data[1] = floatBitsToUint(textureLod(tex, vec2(-0.5), 0.0));
+#else
+    result.data[0] = uvec4(textureLod(tex, vec2(0.5), 0.0));
+    result.data[1] = uvec4(textureLod(tex, vec2(-0.5), 0.0));
+#endif
+}

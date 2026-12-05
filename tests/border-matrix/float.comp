@@ -1,0 +1,11 @@
+#version 450
+layout(local_size_x=8) in;
+layout(set=0,binding=0) uniform sampler2D tex;
+layout(set=0,binding=1,std430) buffer Results {
+    uvec4 data[8];
+    vec2 coords[8];
+} result;
+void main() {
+    uint i=gl_LocalInvocationID.x;
+    result.data[i]=floatBitsToUint(textureLod(tex, result.coords[i], 0.0));
+}

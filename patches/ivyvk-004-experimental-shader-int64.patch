@@ -1,0 +1,14 @@
+diff --git a/src/intel/vulkan_hasvk/anv_device.c b/src/intel/vulkan_hasvk/anv_device.c
+--- a/src/intel/vulkan_hasvk/anv_device.c
++++ b/src/intel/vulkan_hasvk/anv_device.c
+@@ -399,7 +399,9 @@
+       .shaderCullDistance                       = true,
+       .shaderFloat64                            = pdevice->info.ver >= 8 &&
+                                                   pdevice->info.has_64bit_float,
+-      .shaderInt64                              = pdevice->info.ver >= 8,
++      .shaderInt64                              = pdevice->info.ver >= 8 ||
++                                                  (pdevice->info.platform == INTEL_PLATFORM_IVB &&
++                                                   debug_get_bool_option("IVYVK_EXPERIMENTAL_INT64", false)),
+       .shaderInt16                              = pdevice->info.ver >= 8,
+       .shaderResourceMinLod                     = false,
+       .variableMultisampleRate                  = true,

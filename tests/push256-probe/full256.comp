@@ -1,0 +1,25 @@
+#version 450
+layout(local_size_x=8) in;
+layout(push_constant,std430) uniform Push {
+    layout(offset=0) uvec4 data[16];
+} pc;
+layout(set=0,binding=0,std430) buffer Results { uvec4 data[]; } result;
+void main() {
+    uint i=gl_LocalInvocationID.x*16u;
+    result.data[i+0u]=pc.data[0];
+    result.data[i+1u]=pc.data[1];
+    result.data[i+2u]=pc.data[2];
+    result.data[i+3u]=pc.data[3];
+    result.data[i+4u]=pc.data[4];
+    result.data[i+5u]=pc.data[5];
+    result.data[i+6u]=pc.data[6];
+    result.data[i+7u]=pc.data[7];
+    result.data[i+8u]=pc.data[8];
+    result.data[i+9u]=pc.data[9];
+    result.data[i+10u]=pc.data[10];
+    result.data[i+11u]=pc.data[11];
+    result.data[i+12u]=pc.data[12];
+    result.data[i+13u]=pc.data[13];
+    result.data[i+14u]=pc.data[14];
+    result.data[i+15u]=pc.data[15];
+}

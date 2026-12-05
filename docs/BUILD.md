@@ -1,0 +1,72 @@
+# Isolated HASVK build
+
+**Verified:** Mesa tag `mesa-26.3.1` resolves to `fec8830e9c94b1d67f3d8469467d5529fb2978cd`. The complete series applied in a temporary index against that commit, producing the 11 accepted source files byte for byte. The release configuration below comes from the existing local Meson build, and the library target was built historically for Patch 005.
+
+**Untested in publication preparation:** the fresh clone, full Meson setup, manifest-based launch and packaged test commands below. No build or GPU test was run during source verification. Toolchain and dependency changes can alter the output.
+
+## Dependencies
+
+Use a Linux C/C++ toolchain, Git, Meson ≥1.5, Ninja, `pkg-config`, Python ≥3.10 with Mako, PyYAML and `packaging`, plus Flex and Bison. The recorded build detected development files for libdrm, zlib, zstd, expat, libdisplay-info, libudev, libelf and libunwind; LLVM and the LLVM/SPIR-V translator; SPIRV-Tools; Lua 5.4; Wayland, its scanner and protocol definitions; and the X11/XCB WSI libraries (X11-XCB, DRI3, Present, RandR, XFixes, keysyms and xshmfence). Some dependencies are optional or chosen by Meson's auto-detection. Use the development headers appropriate to your distribution and consult [Mesa's build documentation](https://docs.mesa3d.org/meson.html) for the applicable requirements. Runtime inspection uses the Vulkan loader and `vulkaninfo`; the packaged probes list their extra dependencies in [tests/README.md](../tests/README.md).
+
+## Check and apply the series
+
+Run in a POSIX shell from the publication repository root. Set `mesa_tree` to an unused directory outside both the publication repository and any existing Mesa checkout. These commands create a separate source tree.
+
+```sh
+set -eu
+patch_dir="$(pwd -P)/patches"
+mesa_tree="$(pwd -P)/../mesa-ivyvk-build"
+base=fec8830e9c94b1d67f3d8469467d5529fb2978cd
+
+(cd "$patch_dir" && sha256sum --strict -c SHA256SUMS)
+test ! -e "$mesa_tree" && test ! -L "$mesa_tree" || exit 1
+git clone --branch mesa-26.3.1 --depth 1 \
+    https://gitlab.freedesktop.org/mesa/mesa.git "$mesa_tree"
+cd "$mesa_tree"
+test "$(git rev-parse HEAD)" = "$base"
+test "$(git rev-parse 'refs/tags/mesa-26.3.1^{commit}')" = "$base"
+test -z "$(git status --porcelain)"
+
+while IFS= read -r patch; do
+    git apply --check -- "$patch_dir/$patch"
+    git apply -- "$patch_dir/$patch"
+done < "$patch_dir/series"
+git diff --check
+```
+
+The order is 001, 002, 003, 003a, 004, 004b.2, 004b.3, 005. For a true stock control, use an unmodified HASVK from a separate build or the distribution's existing HASVK ICD.
+
+## Build and select the local driver
+
+From the separate Mesa source tree, configure and build the library and Mesa's generated development ICD manifest (target name below is for x86-64):
+
+```sh
+meson setup build-ivyvk --buildtype=release \
+    -Dvulkan-drivers=intel_hasvk -Dgallium-drivers= \
+    -Dplatforms=x11,wayland -Dglx=disabled -Degl=disabled -Dgbm=disabled \
+    -Dllvm=enabled -Dbuild-tests=false
+ninja -C build-ivyvk -j1 \
+    src/intel/vulkan_hasvk/libvulkan_intel_hasvk.so \
+    src/intel/vulkan_hasvk/intel_hasvk_devenv_icd.x86_64.json
+```
+
+No installation step is needed. Leave existing system libraries and ICD manifests alone. Keep each stock or experimental library and manifest separate. Check the development manifest's `library_path` and hash the target before testing:
+
+```sh
+driver_dir="$(pwd -P)/build-ivyvk/src/intel/vulkan_hasvk"
+ivyvk_icd="$driver_dir/intel_hasvk_devenv_icd.x86_64.json"
+cat "$ivyvk_icd"
+sha256sum "$driver_dir/libvulkan_intel_hasvk.so"
+env -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES \
+    -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
+    VK_DRIVER_FILES="$ivyvk_icd" \
+    hasvk_report_vk_1_3_version=false MESA_SHADER_CACHE_DISABLE=true \
+    IVYVK_EXPERIMENTAL_BORDER_COLOR=0 IVYVK_EXPERIMENTAL_INT_BORDER=0 \
+    IVYVK_EXPERIMENTAL_PUSH256=0 IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=0 \
+    IVYVK_EXPERIMENTAL_INT64=0 IVYVK_EXPERIMENTAL_PIPELINE_LIBRARY=0 \
+    timeout 20s vulkaninfo --summary
+```
+
+Check the physical-device API and GPU ID in the output. The API field in the manifest is a loader setting, not the physical-device capability. Keep shader caches isolated when comparing different binaries or experiment settings; the correctness probes disabled Mesa's disk shader cache.
+
+For future authorized builds and GPU tests, monitor CPU package temperature. Start intensive work at or below 80°C, use one Ninja job, bound GPU runs and fence waits, and stop at 90°C or immediately on a hang, device loss or instability.

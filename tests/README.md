@@ -1,0 +1,98 @@
+# Standalone sampler and push-constant probes
+
+These are source fixtures for the selected 001–003a cases in the [validation record](../docs/VALIDATION.md). They target Ivy Bridge GT2 (`8086:0166`) and refuse to run unless Vulkan selects exactly one physical device with that PCI ID. Use the checked-in shader source and the matching fixture arguments below. This package was inspected, but was not compiled or run during publication preparation.
+
+## Build and select an ICD
+
+Dependencies: a C compiler, Vulkan loader development headers/library, `glslangValidator`, `spirv-val` and `timeout` from GNU coreutils. Build one fixture at a time from the repository root, for example:
+
+```sh
+(cd tests/border-matrix && sh build.sh)
+```
+
+Each `build.sh` produces a local host executable and SPIR-V files inside its fixture directory. Use a disposable working copy if you want to keep those outputs separate. The build scripts do not run Vulkan. For the 001 `border-probe` float case, also run `spirv-val --target-env vulkan1.2 float.spv` in that directory before submission; its original build script does not invoke the validator.
+
+Before any GPU run, follow [the build guide](../docs/BUILD.md#build-and-select-the-local-driver) to check the selected manifest, driver and CPU temperature. Set `IVYVK_TEST_ICD` to the absolute path of the one checked ICD manifest for the current run. In a POSIX shell, define:
+
+```sh
+run_probe() (
+    case "${IVYVK_TEST_ICD:-}" in
+        /*) test -f "$IVYVK_TEST_ICD" || exit 2 ;;
+        *)  printf '%s\n' 'Set IVYVK_TEST_ICD to an absolute ICD manifest path.' >&2
+            exit 2 ;;
+    esac
+    env -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES \
+        -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
+        VK_DRIVER_FILES="$IVYVK_TEST_ICD" \
+        hasvk_report_vk_1_3_version=false MESA_SHADER_CACHE_DISABLE=true \
+        IVYVK_EXPERIMENTAL_BORDER_COLOR=0 IVYVK_EXPERIMENTAL_INT_BORDER=0 \
+        IVYVK_EXPERIMENTAL_PUSH256=0 IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=0 \
+        IVYVK_EXPERIMENTAL_INT64=0 IVYVK_EXPERIMENTAL_PIPELINE_LIBRARY=0 \
+        "$@"
+)
+```
+
+For each command below, build first and run it inside the indicated fixture directory, with `IVYVK_TEST_ICD` selecting the experimental driver unless otherwise stated. Invoke one case at a time; stop on a timeout, device loss, a hang or instability. A signal, timeout, or Vulkan error is not an expected mismatch. These are small, headless readback fixtures; exit 0 means the reference comparison passed, exit 1 means a mismatch, and 77 means a deliberate skip when reported. They use five-second fence waits and assume the required formats, queue families and coherent host-visible memory are available.
+
+## Border colors
+
+In `tests/border-probe`:
+
+```sh
+run_probe timeout 20s ./probe float standard float.spv
+run_probe IVYVK_EXPERIMENTAL_BORDER_COLOR=1 timeout 20s \
+    ./probe float custom float.spv
+```
+
+The standard case is the stock control as well. The custom float case should skip with the switch off. Do not treat the other compiled variants of this probe as a supported custom integer test.
+
+In `tests/border-matrix`:
+
+```sh
+run_probe timeout 20s ./probe-matrix float standard float.spv
+run_probe IVYVK_EXPERIMENTAL_INT_BORDER=1 timeout 20s \
+    ./probe-matrix uint standard uint.spv
+run_probe IVYVK_EXPERIMENTAL_INT_BORDER=1 timeout 20s \
+    ./probe-matrix sint standard sint.spv
+```
+
+The matrix uses four 2×2-image texels and four border coordinates per case. The float control also runs on stock HASVK. Compare the integer result lines with and without lowering when investigating the negative control; the matrix intentionally rejects `custom`.
+
+## Push constants
+
+In `tests/push256-probe`:
+
+```sh
+run_probe timeout 20s ./probe 0 128 low128.spv
+run_probe IVYVK_EXPERIMENTAL_PUSH256=1 timeout 20s ./probe 0 256 full256.spv
+run_probe IVYVK_EXPERIMENTAL_PUSH256=1 timeout 20s ./probe 128 128 high128.spv
+```
+
+In `tests/push256-graphics`:
+
+```sh
+run_probe IVYVK_EXPERIMENTAL_PUSH256=1 timeout 20s \
+    ./probe vs 0 256 full256-vs.vert.spv full256-vs.frag.spv
+run_probe IVYVK_EXPERIMENTAL_PUSH256=1 timeout 20s \
+    ./probe fs 0 256 full256-fs.vert.spv full256-fs.frag.spv
+```
+
+For other static graphics ranges, use the matching `low128-*` shaders with `0 128`, or `high128-*` with `128 128`. Use the same `vs` or `fs` for both shader suffixes and the probe argument. Low 128 is the default-off and stock control.
+
+In `tests/push256-dynamic`:
+
+```sh
+run_probe IVYVK_EXPERIMENTAL_PUSH256=1 timeout 20s ./compute 0 256 full256.comp.spv
+run_probe IVYVK_EXPERIMENTAL_PUSH256=1 IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=1 \
+    timeout 20s ./graphics vs 0 256 full256.vert.spv full256.frag.spv
+run_probe IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=1 timeout 20s \
+    ./graphics vs 0 128 low128.vert.spv low128.frag.spv
+```
+
+`graphics vs` here uses both vertex and fragment push accesses. `compute` only needs the larger-range switch when its range exceeds byte 128. For either executable use `128 128` with the matching `high128` shaders and enable the larger range. The low-range graphics case with the vertex workaround off is the historical expected mismatch on stock and on 004b.3. Static and dynamic push probes compare both a complete upload and a partial tail update.
+
+## Other validation sources
+
+The ELK vec4 unit tests live in [patch 004b.2](../patches/ivyvk-004b2-vec4-cmod.patch) and [patch 004b.3](../patches/ivyvk-004b3-vec4-dce.patch). The pinned Mesa tree defines `intel_compiler_elk_tests` under `-Dbuild-tests=true`; use a separate build configured for that target with the test dependencies. The release build recipe leaves that option off.
+
+The standalone Int64 and Patch 005 pipeline harnesses are not in this import. Their historical results are summarized in [Validation](../docs/VALIDATION.md).
