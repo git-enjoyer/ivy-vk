@@ -1,6 +1,6 @@
 # Validation record
 
-These are historical results from one Intel HD Graphics 4000 (Ivy Bridge GT2, `8086:0166`) system. Publication preparation verified the source series and the accepted binary checksum without rebuilding or rerunning a probe. The evidence below distinguishes stock HASVK, intermediate experimental builds and the final accepted Patch 005.
+These are historical results from one Intel HD Graphics 4000 (Ivy Bridge GT2, `8086:0166`) system. Publication preparation verified the source series and the accepted binary checksum without rebuilding or rerunning a probe. The evidence below distinguishes stock HASVK, intermediate experimental builds and the final accepted Patch 005. The later 2026-12-18 candidate validation was an unpublished development run and is separate from the accepted-series record.
 
 ## Native Vulkan and controls
 
@@ -57,6 +57,49 @@ The candidates change shader compilation, are not controlled by an `IVYVK_EXPERI
 
 An independent technical review examined the candidate source and recorded evidence without building Mesa, running a GPU workload or modifying the development source. It qualified both increments for narrowly scoped controlled validation only; neither is accepted into the eight-patch series, and Patch 005 remains the accepted baseline. The review reconciled the 1,152 VS-wide comparisons against saved data and corrected an offline test oracle for 14 values in the eight-shape batch: the expected score changed from 1,010/1,024 to 1,024/1,024 without altering the GPU readbacks. It also recorded that wide depends on signed-swizzle for correctness and that 003a is retained only as an optional control. No new build or GPU run resulted from the review, and its conclusions are limited to the reviewed inputs; the shared-ELK change remains outside the accepted series.
 
+### Controlled four-role validation (2026-12-18)
+
+A controlled validation on the reference GPU compared four explicitly selected drivers without rebuilding Mesa, editing source, changing the system or adopting either candidate:
+
+| Role | Driver configuration | Shared-library SHA-256 |
+| --- | --- | --- |
+| `S` | Stock Mesa 26.3.2 (`mesa` and `vulkan-intel` `1:26.3.2-1`, driver `26.3.2-arch1.1`) | `0013465ff3db5184b2a2403d98238b3d22c9c928b8599f6afb654a4b04a4019d` |
+| `P` | Preserved Patch 005 snapshot, Mesa 26.3.1 at `fec8830e9c` | `0aeded21b118d88b7de14f8e6eb037c196b83027a04449516b6eb50166423c0a` |
+| `N` | VS signed-swizzle candidate, Mesa 26.3.1 | `43a2085282d26b46ec73c59b5ff482112f2ae965db802dde31baea11f070ebd7` |
+| `W` | VS-wide candidate (signed-swizzle plus wide), Mesa 26.3.1 | `c70b97e12a943c3d74b33b56a021e48952474a4a10c36d51f413d5d74231057a` |
+
+The four roles resolved to distinct libraries, inodes, SHA-256 digests and pipeline-cache UUIDs, and the loaded driver path was verified for each role. Runs used explicit ICD manifests, `hasvk_report_vk_1_3_version=false`, `MESA_SHADER_CACHE_DISABLE=true`, private caches and 20-second process bounds; the six `IVYVK_EXPERIMENTAL_*` flags were `0` unless a case required one. The focused matrix recorded 191 processes (peak CPU package temperature 81.0 °C), and follow-up checks recorded 24 runs (peak 76.0 °C). No hangs, timeouts, resets or `VK_ERROR_DEVICE_LOST` occurred, and post-run binary hashes matched the pre-run hashes.
+
+#### Focused four-role matrix
+
+| Scope | `S` | `P` | `N` | `W` |
+| --- | --- | --- | --- | --- |
+| Feature enumeration, 203 fields, switches off | Identical across roles | Identical | Identical | Identical |
+| Static 32-bit push reads | 512/512 | 512/512 | 512/512 | 512/512 |
+| Dynamic 32-bit push reads, 003a off | 0/640 | 0/640 | 640/640 | 640/640 |
+| Dynamic 32-bit push reads with 003a fallback | n/a | 1,024/1,024 | 1,024/1,024 | 1,024/1,024 |
+| Int64 capability check, switch off | Skip (`rc=77`) | Skip (`rc=77`) | Skip (`rc=77`) | Skip (`rc=77`) |
+| Original 128-byte 64-bit `push_dynamic` (Int64) | n/a | 0/128 | 8/128 | 128/128 |
+| Original 128-byte 64-bit `push_dynamic` (Int64 + 003a) | n/a | 128/128 | 128/128 | 128/128 |
+| Eight 64-bit shapes with 4-byte tail update | n/a | 0/128 on two shapes | 0/128 on two shapes | 1,024/1,024 across all eight |
+| Push ranges (low128, high128, full256) | low128 static passes; dynamic fails 16/32×2 | same; 003a fallback passes | all tested cases pass | all tested cases pass |
+| Static qword and shift controls | n/a | n/a | 896/896 | 896/896, byte-identical to `N` |
+| Pipeline-library controls | n/a | 960/960 words | 960/960 words | 960/960 words |
+
+`N` and `W` produced matching BLAKE3 hashes for Row 2; `P` and `N` produced the same broken DF-indirect shader hash in Row 5. Row 9's pipeline-library results matched across `P`, `N` and `W`.
+
+#### Discriminators and containment
+
+- Control-flow, swizzle and alignment discriminators (`per_vertex_alt`, `branch_halves`, `reg_pressure`, `swz_xxxx`, `swz_yyxx`, `swz_wzyx`, `swz_zwxy`, `dword_off_4/12/16/28`) each scored 256/256 on both `N` and `W`, while `S` and `P` scored between 0/256 and 128/256. `swz_wzyx` used `0x8c048c04V` on `N` and `W` versus `0x048c048cUV` on `S` and `P`; `swz_zwxy` used `0xc840c840V` versus `0x40c840c8UV`.
+- `qword_off8_tail128` (4-byte update at byte 124) scored 64/128 on `P` and `N` (DF-indirect difference 8) and 128/128 on `W`; `qword_off8_tail256`, `u64vec3_stride_tail128` and `qword_late_folded` scored 128/128 on `W`.
+- Compute dynamic low128, high128 and full256 containment passed on all tested roles. Isolated fragment dynamic reads with a static vertex shader passed 256/256 on all four roles. Combined vertex and fragment dynamic low128 failed `S` and `P` as expected (16/32×2, `rc=1`) and passed `N` and `W` (32/32×2, `rc=0`).
+
+#### Follow-up containment and reachability (2026-12-18)
+
+- **GS and TES containment:** `P`, `N` and `W` produced byte-identical native shader hashes in each stage (`238193b1138400f7` for GS and `bcc7da8eafbeb11d` for TES), confirming the vertex-stage guard leaves geometry and tessellation stages unchanged. Score distributions were GS `S` 0/256, `P` 8/256, `N` 8/256, `W` 0/256; TES `S` 8/256, `P` 0/256, `N` 8/256, `W` 0/256. Pixels were rendered, not clear color, with all four components identical per pixel, showing both stages still exhibit the pre-existing `0xc840c840UV` dynamic push-constant failure seen in vertex; extending the fix to GS or TES would be a separate change.
+- **Reachability probes:** `half_reg_base`, `ind_subnr_zw`, `xxxx_scalar_arr` and `xxxx_vec4_x_only` all scored 256/256 on `N` and `W` (and 0/256–200/256 on `S` and `P`). In each case the generated code kept `reg.subnr=0`, `indirect.subnr=0` (`<8,4,0>UW`) and `ELK_SWIZZLE_XYZW` (`0x40c840c8V`): NIR folded the `half_reg_base` offset into the dynamic source, and ELK moved `.z` and `.w` indices into `.x`. Nonzero subregister indices and the `ELK_SWIZZLE_XXXX` bypass were not reached through these legal GLSL client shaders.
+- **Not tested or unresolved:** nonzero physical `reg.subnr` or `indirect.subnr`, the `ELK_SWIZZLE_XXXX` bypass and scalar-layout cross-vec4 16-byte loads remain unexercised; testing the first two directly would require an isolated compiler unit test. The Mousetrap hang remains unresolved, and these results are not Vulkan CTS conformance or acceptance into the series.
+
 ### Stock-control drift (2026-12-15)
 
-The recorded validation runs used Mesa 26.3.1 builds and the stock package available at that time. On 2026-12-15 the system Mesa and vulkan-intel packages moved to `1:26.3.2-1` (Mesa 26.3.2), which includes upstream HASVK event-wait (`62deb4d`) and WSI swapchain image-type (`ab1c09b`) fixes absent from the pinned 26.3.1 baseline. No new verification was run against this stock package, and the accepted Patch 005 build was neither rebuilt nor repointed. Current stock is therefore a separate control; comparisons involving synchronization or presentation may reflect this package difference.
+The recorded earlier validation runs used Mesa 26.3.1 builds and the stock package available at that time. On 2026-12-15 the system Mesa and vulkan-intel packages moved to `1:26.3.2-1` (Mesa 26.3.2), which includes upstream HASVK event-wait (`62deb4d`) and WSI swapchain image-type (`ab1c09b`) fixes absent from the pinned 26.3.1 baseline. The 2026-12-18 candidate validation exercised the 26.3.2 stock package separately as role `S`; it still exhibited the dynamic vertex push-read failure (0/640) and reported the same 203 feature fields. The accepted Patch 005 build was neither rebuilt nor repointed. Historical 26.3.1 validation records remain separate from these new stock-package comparisons, which do not establish the effects of the 26.3.2-only fixes.
