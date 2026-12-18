@@ -4,6 +4,59 @@
 
 **Untested in publication preparation:** the fresh clone, full Meson setup and manifest-based launch. No build or GPU test was run during source verification. The packaged test build scripts were later compiled in a temporary copy; no GPU test commands were run for that check. Toolchain and dependency changes can alter the output.
 
+## Quick start
+
+Run from the publication repository root on a Linux x86-64 host with the [dependencies](#dependencies) installed. The commands are POSIX-shell and distribution-neutral; package names vary between Unix-like systems, so use your platform's equivalents if needed. The built HASVK driver runs only on Linux with the i915 kernel driver on supported Ivy Bridge hardware.
+
+```sh
+set -eu
+repo="$(pwd -P)"
+mesa_tree="$(pwd -P)/../mesa-ivyvk-build"
+base=fec8830e9c94b1d67f3d8469467d5529fb2978cd
+
+# Verify checksums and create a separate pinned Mesa tree.
+(cd "$repo/patches" && sha256sum --strict -c SHA256SUMS)
+test ! -e "$mesa_tree" && test ! -L "$mesa_tree"
+git clone --branch mesa-26.3.1 --depth 1 \
+    https://gitlab.freedesktop.org/mesa/mesa.git "$mesa_tree"
+cd "$mesa_tree"
+test "$(git rev-parse HEAD)" = "$base"
+test "$(git rev-parse 'refs/tags/mesa-26.3.1^{commit}')" = "$base"
+test -z "$(git status --porcelain)"
+
+# Apply the accepted eight-patch series.
+while IFS= read -r patch; do
+    git apply --check -- "$repo/patches/$patch"
+    git apply -- "$repo/patches/$patch"
+done < "$repo/patches/series"
+git diff --check
+
+# Build release HASVK and its development ICD manifest.
+meson setup build-ivyvk --buildtype=release \
+    -Dvulkan-drivers=intel_hasvk -Dgallium-drivers= \
+    -Dplatforms=x11,wayland -Dglx=disabled -Degl=disabled -Dgbm=disabled \
+    -Dllvm=enabled -Dbuild-tests=false
+ninja -C build-ivyvk -j1 \
+    src/intel/vulkan_hasvk/libvulkan_intel_hasvk.so \
+    src/intel/vulkan_hasvk/intel_hasvk_devenv_icd.x86_64.json
+
+# Select only this driver for a bounded smoke check.
+driver_dir="$(pwd -P)/build-ivyvk/src/intel/vulkan_hasvk"
+ivyvk_icd="$driver_dir/intel_hasvk_devenv_icd.x86_64.json"
+cat "$ivyvk_icd"
+sha256sum "$driver_dir/libvulkan_intel_hasvk.so"
+env -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES \
+    -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
+    VK_DRIVER_FILES="$ivyvk_icd" \
+    hasvk_report_vk_1_3_version=false MESA_SHADER_CACHE_DISABLE=true \
+    IVYVK_EXPERIMENTAL_BORDER_COLOR=0 IVYVK_EXPERIMENTAL_INT_BORDER=0 \
+    IVYVK_EXPERIMENTAL_PUSH256=0 IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=0 \
+    IVYVK_EXPERIMENTAL_INT64=0 IVYVK_EXPERIMENTAL_PIPELINE_LIBRARY=0 \
+    timeout 20s vulkaninfo --summary
+```
+
+Confirm that `vulkaninfo` identifies the Intel HD Graphics 4000 and physical-device API 1.2.363. All experiment switches default off; to try a feature, set the relevant `IVYVK_EXPERIMENTAL_*` variable for a probe from [tests/README.md](../tests/README.md). The detailed sections below explain each check, and the verification caveats above apply.
+
 ## Dependencies
 
 Use a Linux C/C++ toolchain, Git, Meson ≥1.5, Ninja, `pkg-config`, Python ≥3.10 with Mako, PyYAML and `packaging`, plus Flex and Bison. The recorded build detected development files for libdrm, zlib, zstd, expat, libdisplay-info, libudev, libelf and libunwind; LLVM and the LLVM/SPIR-V translator; SPIRV-Tools; Lua 5.4; Wayland, its scanner and protocol definitions; and the X11/XCB WSI libraries (X11-XCB, DRI3, Present, RandR, XFixes, keysyms and xshmfence). Some dependencies are optional or chosen by Meson's auto-detection. Use the development headers appropriate to your distribution and consult [Mesa's build documentation](https://docs.mesa3d.org/meson.html) for the applicable requirements. Runtime inspection uses the Vulkan loader and `vulkaninfo`; the packaged probes list their extra dependencies in [tests/README.md](../tests/README.md).

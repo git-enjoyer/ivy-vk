@@ -20,14 +20,14 @@ DXVK and Wine were used for application compatibility testing but were not modif
 - Mesa commit: `fec8830e9c94b1d67f3d8469467d5529fb2978cd`
 - SHA-256 of the historical accepted Patch 005 shared library: `0aeded21b118d88b7de14f8e6eb037c196b83027a04449516b6eb50166423c0a`
 
-The library hash identifies the specific binary used for the recorded validation. This repository distributes source diffs; a local build may produce a different hash. All eight patches were applied in a temporary Git index at the pinned revision and the 11 resulting source files matched the accepted development files byte for byte. The clean build recipe and packaged test instructions have not been executed as part of this source verification.
+The library hash identifies the specific binary used for the recorded validation. This repository distributes source diffs; a local build may produce a different hash. All eight patches were applied in a temporary Git index at the pinned revision and the 11 resulting source files matched the accepted development files byte for byte. The clean build recipe and packaged test instructions have not been executed as part of this source verification. For a copy-paste build and smoke check, see the [quick start](docs/BUILD.md#quick-start).
 
 ## Development status and unpublished candidates
 
 Development continues outside this repository. The eight-patch series below is the accepted Patch 005 baseline and the only scope reviewed for this publication. Two later unpublished candidates are **not** part of it, are not distributed here, and have not been accepted into the series:
 
 - **VS signed-swizzle** corrects Ivy Bridge vec4 vertex `MOV_INDIRECT` address encoding for dynamic 32-bit push reads and modifies shared ELK `elk_vec4_generator.cpp`. The recorded probe matched 640/640 dynamic words with the older vertex workaround disabled; stock and accepted Patch 005 scored 0/640. The shared-ELK change is not part of the accepted series or this publication.
-- **VS-wide** lowers dynamic 64-bit vertex push reads to 32-bit uniform loads and modifies HASVK `anv_nir_compute_push_layout.c`. The recorded probe matched 1,152/1,152 expected 64-bit results with the older workaround disabled. A 90-second Godot Platformer 3D session was playable with correct rendering and no recorded device loss. A later Mousetrap test failed with repeated `VK_ERROR_DEVICE_LOST` and an i915 context reset; the hang is unresolved. Wide depends on signed-swizzle for correctness and is not a standalone repair; 003a remains an optional control.
+- **VS-wide** lowers dynamic 64-bit vertex push reads to 32-bit uniform loads and modifies HASVK `anv_nir_compute_push_layout.c`. The recorded probe matched 1,152/1,152 expected 64-bit results with the older workaround disabled. A 90-second Godot Platformer 3D session was playable with correct rendering and no recorded device loss. A later D3D11 application test through Wine/DXVK failed with repeated `VK_ERROR_DEVICE_LOST` and an i915 context reset; the hang is unresolved. Wide depends on signed-swizzle for correctness and is not a standalone repair; 003a remains an optional control.
 
 An independent technical review dated 2026-12-16 examined the candidate source and recorded evidence. It qualified both increments for narrowly scoped controlled validation only, not for adoption into the patch series. Patch 005 remains the accepted baseline. No new build or GPU run was part of that review, and its scope is limited to the reviewed inputs; it does not cover nonzero physical subregister bases, other ELK consumers or conformance.
 
@@ -69,7 +69,7 @@ Use [the patch order](patches/series) and [SHA-256 checksums](patches/SHA256SUMS
 
 The historical 004b.3 DXVK configuration used `VK_DRIVER_FILES`, `hasvk_report_vk_1_3_version=true` (reported device API 1.3.363), and `MESA_SHADER_CACHE_DISABLE=true`. Under the `IVYVK_EXPERIMENTAL_` prefix, it set `INT_BORDER=1`, `PUSH256=1`, `VS_PUSH_INDIRECT=1`, `INT64=1` and `BORDER_COLOR=0`. The version override changes reporting only. Patch 005 gameplay and native Vulkan game compatibility are unverified; unmodified DXVK 2.7 remains unsupported. Full Vulkan conformance testing has not been run, and the smoke tests and capped gameplay establish no performance gain.
 
-The VS-wide Godot and Mousetrap results and the 2026-12-18 candidate validation described under [Development status and unpublished candidates](#development-status-and-unpublished-candidates) are candidate-only and are not part of this accepted-series table.
+The VS-wide candidate application results and the 2026-12-18 candidate validation described under [Development status and unpublished candidates](#development-status-and-unpublished-candidates) are candidate-only and are not part of this accepted-series table.
 
 See the [validation record](docs/VALIDATION.md) for earlier readbacks and compiler tests and the [test sources](tests/README.md) for selected sampler and push-constant probes.
 
