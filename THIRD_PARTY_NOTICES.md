@@ -42,8 +42,8 @@ Keep the applicable copyright and permission notices with any reused Mesa portio
 
 ## Original material and references
 
-- Original IvyVK contributions, documentation and authorized original test material are copyright (c) 2026 git-enjoyer and licensed under the [MIT License](LICENSE). The project owner confirmed authority to license those contributions. They were developed with AI assistance, local testing and human review.
-- The standalone sampler and push-constant fixtures come from the corresponding original IvyVK probe directories. The project owner confirmed provenance and authority to redistribute the selected C files, shaders and build scripts. The ELK regression additions are distributed as part of the corresponding Mesa diffs with their upstream notices retained. Existing upstream material retains its applicable copyright and licensing terms.
+- Original IvyVK contributions, documentation and authorized original test material are copyright (c) 2026 git-enjoyer and licensed under the [MIT License](LICENSE). The project maintainer confirmed authority to license those contributions. They were developed with AI assistance, local testing and human review.
+- The standalone sampler and push-constant fixtures come from the corresponding original IvyVK probe directories. The project maintainer confirmed provenance and authority to redistribute the selected C files, shaders and build scripts. The ELK regression additions are distributed as part of the corresponding Mesa diffs with their upstream notices retained. Existing upstream material retains its applicable copyright and licensing terms.
 - DXVK, Khronos Vulkan specifications and Intel hardware manuals are cited as references. No DXVK source, specifications, manual excerpts, proprietary fixtures or third-party binaries are bundled. Other standalone validation harnesses were left out pending a provenance and portability review.
 
 IvyVK is independent of Mesa and Intel. Upstream names identify the software and hardware involved; they do not imply endorsement or acceptance.
