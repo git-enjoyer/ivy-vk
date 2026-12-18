@@ -17,7 +17,8 @@ static uint32_t value(unsigned word) { return 0x13579bdfu ^ (0x9e3779b9u * (word
 
 static VkShaderModule shader(VkDevice dev,const char *path) {
     FILE *f=fopen(path,"rb");if(!f){perror(path);exit(2);}
-    if(fseek(f,0,SEEK_END))exit(2);long n=ftell(f);
+    if(fseek(f,0,SEEK_END))exit(2);
+    long n=ftell(f);
     if(n<=0||n%4||fseek(f,0,SEEK_SET))exit(2);
     uint32_t *p=malloc((size_t)n);
     if(!p||fread(p,1,(size_t)n,f)!=(size_t)n)exit(2);
@@ -27,9 +28,11 @@ static VkShaderModule shader(VkDevice dev,const char *path) {
 }
 int main(int argc,char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
-    if(argc!=6){fprintf(stderr,"Usage: %s vs|fs offset size vertex.spv fragment.spv\n",argv[0]);return 2;}
-    int vs=!strcmp(argv[1],"vs");
-    if(!vs&&strcmp(argv[1],"fs"))return 2;
+    if(argc!=6){fprintf(stderr,"Usage: %s vs+fs|vs|fs offset size vertex.spv fragment.spv\n",argv[0]);return 2;}
+    /* This combined fixture always exercises both vertex and fragment dynamic push reads;
+     * accept legacy "vs" and "fs" positional tokens for compatibility with recorded invocations.
+     */
+    if(strcmp(argv[1],"vs")&&strcmp(argv[1],"fs")&&strcmp(argv[1],"vs+fs"))return 2;
     unsigned offset=(unsigned)strtoul(argv[2],NULL,10),size=(unsigned)strtoul(argv[3],NULL,10);
     if(!((offset==0&&(size==128||size==256))||(offset==128&&size==128)))return 2;
     VkShaderStageFlags stage=VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;

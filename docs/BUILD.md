@@ -9,6 +9,7 @@
 Run from the publication repository root on a Linux x86-64 host with the [dependencies](#dependencies) installed. The commands are POSIX-shell and distribution-neutral; package names vary between Unix-like systems, so use your platform's equivalents if needed. The built HASVK driver runs only on Linux with the i915 kernel driver on supported Ivy Bridge hardware.
 
 ```sh
+(
 set -eu
 repo="$(pwd -P)"
 mesa_tree="$(pwd -P)/../mesa-ivyvk-build"
@@ -53,6 +54,7 @@ env -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES \
     IVYVK_EXPERIMENTAL_PUSH256=0 IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=0 \
     IVYVK_EXPERIMENTAL_INT64=0 IVYVK_EXPERIMENTAL_PIPELINE_LIBRARY=0 \
     timeout 20s vulkaninfo --summary
+)
 ```
 
 Confirm that `vulkaninfo` identifies the Intel HD Graphics 4000 and physical-device API 1.2.363. All experiment switches default off; to try a feature, set the relevant `IVYVK_EXPERIMENTAL_*` variable for a probe from [tests/README.md](../tests/README.md). The detailed sections below explain each check, and the verification caveats above apply.
@@ -66,6 +68,7 @@ Use a Linux C/C++ toolchain, Git, Meson ≥1.5, Ninja, `pkg-config`, Python ≥3
 Run in a POSIX shell from the publication repository root. Set `mesa_tree` to an unused directory outside both the publication repository and any existing Mesa checkout. These commands create a separate source tree.
 
 ```sh
+(
 set -eu
 patch_dir="$(pwd -P)/patches"
 mesa_tree="$(pwd -P)/../mesa-ivyvk-build"
@@ -85,6 +88,7 @@ while IFS= read -r patch; do
     git apply -- "$patch_dir/$patch"
 done < "$patch_dir/series"
 git diff --check
+)
 ```
 
 The order is 001, 002, 003, 003a, 004, 004b.2, 004b.3, 005. For a true stock control, use an unmodified HASVK from a separate build or the distribution's existing HASVK ICD.

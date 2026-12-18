@@ -26,11 +26,11 @@ int main(int argc,char **argv) {
     int kind=!strcmp(argv[1],"float")?0:!strcmp(argv[1],"uint")?1:2;
     int custom=!strcmp(argv[2],"custom");
     VkFormat format=kind==0?VK_FORMAT_R32G32B32A32_SFLOAT:kind==1?VK_FORMAT_R32G32B32A32_UINT:VK_FORMAT_R32G32B32A32_SINT;
-    VkClearColorValue border={0}, inside={0};
-    if(kind==0){float b[]={0.125f,0.375f,0.625f,0.875f}; for(int i=0;i<4;i++){border.float32[i]=custom?b[i]:1.0f;inside.float32[i]=0.5f;}}
-    else if(kind==1){uint32_t b[]={17,257,65537,123456789};for(int i=0;i<4;i++){border.uint32[i]=custom?b[i]:1;inside.uint32[i]=42;}}
-    else {int32_t b[]={-17,257,-65537,123456789};for(int i=0;i<4;i++){border.int32[i]=custom?b[i]:1;inside.int32[i]=-42;}}
     if(custom){fprintf(stderr,"This matrix only tests standard colors.\n");return 2;}
+    VkClearColorValue border={0};
+    if(kind==0){for(int i=0;i<4;i++) border.float32[i]=1.0f;}
+    else if(kind==1){for(int i=0;i<4;i++) border.uint32[i]=1;}
+    else {for(int i=0;i<4;i++) border.int32[i]=1;}
     const float coords[8][2]={{0.25f,0.25f},{0.75f,0.25f},{0.25f,0.75f},{0.75f,0.75f},
                              {-0.25f,0.25f},{1.25f,0.75f},{0.25f,-0.25f},{0.75f,1.25f}};
     VkClearColorValue pixels[4];
@@ -49,31 +49,18 @@ int main(int argc,char **argv) {
     VkPhysicalDeviceProperties props; vkGetPhysicalDeviceProperties(gpu,&props);
     printf("GPU: %s (PCI %04x:%04x) | %s %s\n",props.deviceName,props.vendorID,props.deviceID,argv[1],argv[2]);
     if(props.vendorID!=0x8086||props.deviceID!=0x0166){fprintf(stderr,"Unexpected GPU; refusing probe\n");return 2;}
-    const char *ext=VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
-    VkPhysicalDeviceCustomBorderColorFeaturesEXT feature={ST(PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT)};
-    if(custom){
-        n=0;CHECK(vkEnumerateDeviceExtensionProperties(gpu,NULL,&n,NULL));
-        VkExtensionProperties *e=calloc(n,sizeof(*e)); if(!e)return 2;
-        CHECK(vkEnumerateDeviceExtensionProperties(gpu,NULL,&n,e));int found=0;
-        for(uint32_t i=0;i<n;i++)if(!strcmp(e[i].extensionName,ext))found=1;
-        free(e);if(!found){puts("SKIP: custom border extension absent");vkDestroyInstance(inst,NULL);return 77;}
-        VkPhysicalDeviceFeatures2 f={ST(PHYSICAL_DEVICE_FEATURES_2),.pNext=&feature};vkGetPhysicalDeviceFeatures2(gpu,&f);
-        if(!feature.customBorderColors){puts("SKIP: customBorderColors false");vkDestroyInstance(inst,NULL);return 77;}
-        feature.customBorderColorWithoutFormat=VK_FALSE;
-    }
     VkImageFormatProperties ifp;CHECK(vkGetPhysicalDeviceImageFormatProperties(gpu,format,VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,0,&ifp));
     n=0;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,NULL);
     VkQueueFamilyProperties *qs=calloc(n,sizeof(*qs));if(!qs)return 2;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,qs);
     uint32_t qf=0;while(qf<n&&!(qs[qf].queueFlags&VK_QUEUE_COMPUTE_BIT))qf++;free(qs);if(qf==n)return 2;
     float pr=1;VkDeviceQueueCreateInfo qi={ST(DEVICE_QUEUE_CREATE_INFO),.queueFamilyIndex=qf,.queueCount=1,.pQueuePriorities=&pr};
-    VkDeviceCreateInfo di={ST(DEVICE_CREATE_INFO),.pNext=custom?&feature:NULL,.queueCreateInfoCount=1,.pQueueCreateInfos=&qi,.enabledExtensionCount=custom?1:0,.ppEnabledExtensionNames=custom?&ext:NULL};
+    VkDeviceCreateInfo di={ST(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};
     CHECK(vkCreateDevice(gpu,&di,NULL,&dev));VkQueue queue;vkGetDeviceQueue(dev,qf,0,&queue);
     VkImage image;VkImageCreateInfo im={ST(IMAGE_CREATE_INFO),.imageType=VK_IMAGE_TYPE_2D,.format=format,.extent={2,2,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,.tiling=VK_IMAGE_TILING_OPTIMAL,.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
     CHECK(vkCreateImage(dev,&im,NULL,&image));VkMemoryRequirements mr;vkGetImageMemoryRequirements(dev,image,&mr);VkDeviceMemory imem=alloc(mr,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);CHECK(vkBindImageMemory(dev,image,imem,0));
     VkImageSubresourceRange range={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     VkImageView view;VkImageViewCreateInfo vi={ST(IMAGE_VIEW_CREATE_INFO),.image=image,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=format,.subresourceRange=range};CHECK(vkCreateImageView(dev,&vi,NULL,&view));
-    VkSamplerCustomBorderColorCreateInfoEXT cb={ST(SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT),.customBorderColor=border,.format=format};
-    VkSamplerCreateInfo si={ST(SAMPLER_CREATE_INFO),.pNext=custom?&cb:NULL,.magFilter=VK_FILTER_NEAREST,.minFilter=VK_FILTER_NEAREST,.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST,.addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.maxLod=0,.borderColor=custom?(kind==0?VK_BORDER_COLOR_FLOAT_CUSTOM_EXT:VK_BORDER_COLOR_INT_CUSTOM_EXT):(kind==0?VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE:VK_BORDER_COLOR_INT_OPAQUE_WHITE)};
+    VkSamplerCreateInfo si={ST(SAMPLER_CREATE_INFO),.magFilter=VK_FILTER_NEAREST,.minFilter=VK_FILTER_NEAREST,.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST,.addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.maxLod=0,.borderColor=kind==0?VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE:VK_BORDER_COLOR_INT_OPAQUE_WHITE};
     VkSampler sampler;CHECK(vkCreateSampler(dev,&si,NULL,&sampler));
     VkBuffer buf;VkBufferCreateInfo bi={ST(BUFFER_CREATE_INFO),.size=256,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};CHECK(vkCreateBuffer(dev,&bi,NULL,&buf));vkGetBufferMemoryRequirements(dev,buf,&mr);VkDeviceMemory bmem=alloc(mr,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CHECK(vkBindBufferMemory(dev,buf,bmem,0));
     uint32_t *out;CHECK(vkMapMemory(dev,bmem,0,VK_WHOLE_SIZE,0,(void**)&out));memset(out,0xcd,128);memcpy((char*)out+128,coords,sizeof(coords));memcpy((char*)out+192,pixels,sizeof(pixels));

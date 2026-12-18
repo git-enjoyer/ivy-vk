@@ -10,7 +10,7 @@ Dependencies: a C compiler, Vulkan loader development headers/library, `glslangV
 (cd tests/border-matrix && sh build.sh)
 ```
 
-Each `build.sh` produces a local host executable and SPIR-V files inside its fixture directory. Use a disposable working copy if you want to keep those outputs separate. The build scripts do not run Vulkan. For the 001 `border-probe` float case, also run `spirv-val --target-env vulkan1.2 float.spv` in that directory before submission; its original build script does not invoke the validator.
+Each `build.sh` produces a local host executable and SPIR-V files inside its fixture directory. Use a disposable working copy if you want to keep those outputs separate. The build scripts validate generated SPIR-V with `spirv-val --target-env vulkan1.2` and do not run Vulkan.
 
 Before any GPU run, follow [the build guide](../docs/BUILD.md#build-and-select-the-local-driver) to check the selected manifest, driver and CPU temperature. Set `IVYVK_TEST_ICD` to the absolute path of the one checked ICD manifest for the current run. In a POSIX shell, define:
 
