@@ -28,9 +28,6 @@
 *-icd*.json
 *_icd*.json
 /ivyvk-patch*.json
-/AGENTS-amendment.md
-/opencode.json*
-/.opencode/
 /.github/
 /logs/
 /diagnostics/
@@ -61,6 +58,3 @@ id_rsa*
 id_ed25519*
 .netrc
 .git-credentials
-
-# Local agent guidance
-/AGENTS.md

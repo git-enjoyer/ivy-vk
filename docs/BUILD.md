@@ -2,7 +2,7 @@
 
 **Verified:** Mesa tag `mesa-26.3.1` resolves to `fec8830e9c94b1d67f3d8469467d5529fb2978cd`. The complete series applied in a temporary index against that commit, producing the 11 accepted source files byte for byte. The release configuration below comes from the existing local Meson build, and the library target was built historically for Patch 005.
 
-**Untested in publication preparation:** the fresh clone, full Meson setup, manifest-based launch and packaged test commands below. No build or GPU test was run during source verification. Toolchain and dependency changes can alter the output.
+**Untested in publication preparation:** the fresh clone, full Meson setup and manifest-based launch. No build or GPU test was run during source verification. The packaged test build scripts were later compiled in a temporary copy; no GPU test commands were run for that check. Toolchain and dependency changes can alter the output.
 
 ## Dependencies
 
