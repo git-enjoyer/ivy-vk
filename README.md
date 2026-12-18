@@ -12,7 +12,7 @@ The reference hardware is a Lenovo G580 with an Intel Core i5-3210M, Intel HD Gr
 
 The series changes seven files in Intel's HASVK Vulkan driver (`src/intel/vulkan_hasvk/`) and four in the shared Intel ELK compiler (`src/intel/compiler/elk/`): two vec4 optimization passes and their regression tests. Mesa's common NIR and Vulkan runtime code, Intel Crocus OpenGL and modern ANV Vulkan, Nouveau OpenGL and NVK Vulkan are unchanged. The series also leaves the Linux kernel drivers, including i915 and Nouveau, unchanged.
 
-DXVK and Wine were used for application compatibility testing but were not modified.
+DXVK and Wine were used for application compatibility testing but were not modified. The two unpublished candidates described below add one HASVK file and one shared ELK file; they are not part of this accepted series.
 
 ## Accepted baseline
 
@@ -21,6 +21,23 @@ DXVK and Wine were used for application compatibility testing but were not modif
 - SHA-256 of the historical accepted Patch 005 shared library: `0aeded21b118d88b7de14f8e6eb037c196b83027a04449516b6eb50166423c0a`
 
 The library hash identifies the specific binary used for the recorded validation. This repository distributes source diffs; a local build may produce a different hash. All eight patches were applied in a temporary Git index at the pinned revision and the 11 resulting source files matched the accepted development files byte for byte. The clean build recipe and packaged test instructions have not been executed as part of this source verification.
+
+## Development status and unpublished candidates
+
+Development continues outside this repository. The eight-patch series below is the accepted Patch 005 baseline and the only scope reviewed for this publication. Two later local candidates are **not** part of it, are not distributed here, and remain unaccepted:
+
+- **VS signed-swizzle** corrects Ivy Bridge vec4 vertex `MOV_INDIRECT` address encoding for dynamic 32-bit push reads and modifies shared ELK `elk_vec4_generator.cpp`. The recorded probe matched 640/640 dynamic words with the older vertex workaround disabled; stock and accepted Patch 005 scored 0/640. No file-specific owner approval for the shared-ELK edit is recorded, so that approval remains outstanding.
+- **VS-wide** lowers dynamic 64-bit vertex push reads to 32-bit uniform loads and modifies HASVK `anv_nir_compute_push_layout.c`. The recorded probe matched 1,152/1,152 expected 64-bit results with the older workaround disabled. A 90-second Godot Platformer 3D session was playable with correct rendering and no recorded device loss. A later Mousetrap test failed with repeated `VK_ERROR_DEVICE_LOST` and an i915 context reset; the hang is unresolved. Wide depends on signed-swizzle for correctness and is not a standalone repair; 003a remains an optional control.
+
+A private independent technical review dated 2026-12-16 examined the candidate source and recorded evidence. It qualified both increments for narrowly scoped controlled validation only, not for adoption into the patch series. Patch 005 remains the accepted baseline. The review did not supply file-specific owner approval for the shared ELK edit and authorized no build, GPU run or publication. Its scope is limited to the reviewed inputs; it does not cover nonzero physical subregister bases, other ELK consumers or conformance.
+
+Both candidates change shader compilation, are not controlled by an `IVYVK_EXPERIMENTAL_*` switch, and require separate shader caches. A plain rebuild of the active local development tree produces candidate output, not the accepted Patch 005 binary. These results are narrow compatibility evidence, not conformance or performance claims, and they are not part of the accepted validation record.
+
+## Stock-control drift
+
+On 2026-12-15 the system Mesa and vulkan-intel packages were updated from `1:26.3.1-3` to `1:26.3.2-1`. The accepted Patch 005 build and its validation record remain pinned to Mesa 26.3.1; a separate preserved copy of the accepted binary was kept, the live manifest was not repointed, and no post-upgrade rebuild or revalidation of Patch 005 is recorded.
+
+Mesa 26.3.2 includes two upstream fixes absent from the 26.3.1 baseline: `62deb4d` (`hasvk: Fix vkCmdWaitEvents2 handling`) and `ab1c09b` (`vulkan/wsi: Preserve the swapchain image type`). The development workspace checked only that these fixes apply cleanly to the current tree; they were not applied, built or tested there. Current stock HASVK therefore differs from both the historical stock controls and the pinned patched build. Treat it as a separate control, record its package version, and do not use it as a causal comparator for the recorded validation or the candidate increments without new validation.
 
 ## Vulkan capabilities and fixes
 
@@ -50,13 +67,15 @@ Use [the patch order](patches/series) and [SHA-256 checksums](patches/SHA256SUMS
 
 The historical 004b.3 DXVK configuration used `VK_DRIVER_FILES`, `hasvk_report_vk_1_3_version=true` (reported device API 1.3.363), and `MESA_SHADER_CACHE_DISABLE=true`. Under the `IVYVK_EXPERIMENTAL_` prefix, it set `INT_BORDER=1`, `PUSH256=1`, `VS_PUSH_INDIRECT=1`, `INT64=1` and `BORDER_COLOR=0`. The version override changes reporting only. Patch 005 gameplay and native Vulkan game compatibility are unverified; unmodified DXVK 2.7 remains unsupported. Full Vulkan conformance testing has not been run, and the smoke tests and capped gameplay establish no performance gain.
 
+The VS-wide Godot and Mousetrap results described under [Development status and unpublished candidates](#development-status-and-unpublished-candidates) are candidate-only and are not part of this accepted-series table.
+
 See the [validation record](docs/VALIDATION.md) for earlier readbacks and compiler tests and the [test sources](tests/README.md) for selected sampler and push-constant probes.
 
 ## Arch Linux package updates
 
 IvyVK is built and used independently of the distribution-provided Mesa installation. Its patched Vulkan library and ICD manifest reside outside system package directories, and applications select the driver explicitly through `VK_DRIVER_FILES`.
 
-With that layout, ordinary Arch Linux package updates do not overwrite IvyVK's source patches, local driver binaries or saved snapshots. The local binary still links against system libraries such as `libdrm`, `libwayland-client` and `libstdc++`. An incompatible dependency update can require a rebuild against the updated libraries. Changes to the Vulkan loader, kernel or display stack can also affect runtime behavior and warrant revalidation. This has not been tested across package upgrades.
+With that layout, ordinary Arch Linux package updates do not overwrite IvyVK's source patches, local driver binaries or saved snapshots. The local binary still links against system libraries such as `libdrm`, `libwayland-client` and `libstdc++`. An incompatible dependency update can require a rebuild against the updated libraries. Changes to the Vulkan loader, kernel or display stack can also affect runtime behavior and warrant revalidation. A system update to Mesa/vulkan-intel `1:26.3.2-1` was recorded on 2026-12-15; the accepted Patch 005 binary remains the pinned 26.3.1 build, and no post-upgrade rebuild or runtime revalidation is recorded here.
 
 The patch series targets Mesa 26.3.1 at a pinned upstream revision. Applying it to newer Mesa versions may require source adaptation and regression testing.
 
