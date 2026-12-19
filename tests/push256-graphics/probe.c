@@ -17,7 +17,8 @@ static uint32_t value(unsigned word) { return 0x13579bdfu ^ (0x9e3779b9u * (word
 
 static VkShaderModule shader(VkDevice dev,const char *path) {
     FILE *f=fopen(path,"rb");if(!f){perror(path);exit(2);}
-    if(fseek(f,0,SEEK_END))exit(2);long n=ftell(f);
+    if(fseek(f,0,SEEK_END))exit(2);
+    long n=ftell(f);
     if(n<=0||n%4||fseek(f,0,SEEK_SET))exit(2);
     uint32_t *p=malloc((size_t)n);
     if(!p||fread(p,1,(size_t)n,f)!=(size_t)n)exit(2);
