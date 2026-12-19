@@ -6,7 +6,7 @@ Experimental Vulkan compatibility work for Intel Ivy Bridge integrated graphics,
 
 IvyVK is an independent, AI-assisted research project. It is not an official Mesa or Intel product, and the changes have not been accepted upstream. The project investigates specific rendering and compatibility problems, reuses Mesa infrastructure, and compares GPU readbacks with reference results and stock controls.
 
-The reference hardware is an Intel Core i5-3210M with Intel HD Graphics 4000 (Ivy Bridge GT2, PCI `8086:0166`) and 12 GB RAM, running Arch Linux, Wayland and the i915 kernel driver. The tested physical-device API is Vulkan **1.2.363** with the version-reporting override off. The historical D3D translation baseline is official 64-bit DXVK 2.6.2 through Wine.
+The reference hardware is an Intel Core i5-3210M with Intel HD Graphics 4000 (Ivy Bridge GT2, PCI `8086:0166`), using Wayland and the i915 kernel driver. The tested physical-device API is Vulkan **1.2.363** with the version-reporting override off. The historical D3D translation baseline is official 64-bit DXVK 2.6.2 through Wine.
 
 ## Mesa components
 
