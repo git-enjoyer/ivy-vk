@@ -135,6 +135,16 @@ rm -rf "$HOME/.local/share/ivy-vk"
 
 ---
 
+## Gaming Reality on HD Graphics 4000
+
+- **Modern default Proton (DXVK 2.7+ / VKD3D-Proton):** Not supported. Gen7 lacks buffer device address and descriptor indexing; IvyVK does not change that.
+- **Native Vulkan 1.2:** Best fit, with accepted Patch 005's opt-in switches (all default off): `IVYVK_EXPERIMENTAL_PUSH256`, `IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT`, `IVYVK_EXPERIMENTAL_INT64`. Broader game/emulator coverage and performance gains are unproven; the only recorded native-Vulkan gameplay is a 90-second Godot 4 Forward Mobile session on the unpublished `W` (VS-wide) candidate.
+- **Legacy DXVK:** Historical D3D11 checks used earlier build 004b.3 with official DXVK 2.6.2 and `hasvk_report_vk_1_3_version=true` (reporting override only). DXVK 1.10.3, Sarek/forks and full Patch 005 DXVK play are not part of published validation.
+- **Candidate caveat:** `W` is outside the accepted eight-patch series and has an unresolved D3D11 `VK_ERROR_DEVICE_LOST`; it is not the reference IvyVK build.
+- **Fallback:** For stubborn D3D9–D3D11 titles, Crocus OpenGL (`PROTON_USE_WINED3D=1`) remains an option; IvyVK leaves OpenGL untouched.
+
+---
+
 ## Documentation
 
 - [docs/BUILD.md](docs/BUILD.md) — dependencies, checksum verification, and isolated build recipe
