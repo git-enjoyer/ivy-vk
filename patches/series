@@ -5,4 +5,5 @@ ivyvk-003a-vs-push-indirect.patch
 ivyvk-004-experimental-shader-int64.patch
 ivyvk-004b2-vec4-cmod.patch
 ivyvk-004b3-vec4-dce.patch
+ivyvk-004d-vec4-const-u64.patch
 ivyvk-005-pipeline-library.patch

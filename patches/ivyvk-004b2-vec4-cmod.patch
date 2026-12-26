@@ -1,5 +1,5 @@
 diff --git a/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp b/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp
-index b0b3398..2826219 100644
+index b0b3398..c98bd17 100644
 --- a/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp
 +++ b/src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp
 @@ -16,6 +16,11 @@ class cmod_propagation_vec4_test : public ::testing::Test {
@@ -14,7 +14,7 @@ index b0b3398..2826219 100644
  public:
     struct elk_compiler *compiler;
     struct elk_compile_params params;
-@@ -781,6 +786,126 @@ TEST_F(cmod_propagation_vec4_test, cmp_mov_vec4)
+@@ -781,6 +786,155 @@ TEST_F(cmod_propagation_vec4_test, cmp_mov_vec4)
     EXPECT_EQ(ELK_CONDITIONAL_GE, instruction(block0, 0)->conditional_mod);
  }
  
@@ -138,14 +138,52 @@ index b0b3398..2826219 100644
 +   EXPECT_TRUE(data_use->src[0].equals(value));
 +}
 +
++TEST_F(cmod_propagation_vec4_test, cmp_writemask_x_different_source_channel)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg input(v, glsl_ivec4_type());
++   const src_reg zero(elk_imm_d(0));
++   const dst_reg boolean(v, glsl_ivec4_type());
++   const dst_reg result(v, glsl_ivec4_type());
++
++   /* Earlier CMP writes only .x; later retest reads .y into flag .x. */
++   vec4_instruction *producer =
++      bld.CMP(writemask(boolean, WRITEMASK_X), input, zero, ELK_CONDITIONAL_Z);
++   vec4_instruction *retest =
++      bld.CMP(writemask(bld.null_reg_d(), WRITEMASK_X),
++              swizzle(src_reg(boolean), ELK_SWIZZLE_YYYY), zero,
++              ELK_CONDITIONAL_NZ);
++   vec4_instruction *select =
++      set_predicate(ELK_PREDICATE_ALIGN16_REPLICATE_X,
++                    bld.SEL(writemask(result, WRITEMASK_X), input, zero));
++
++   v->calculate_cfg();
++   elk_bblock_t *block = v->cfg->blocks[0];
++   EXPECT_FALSE(cmod_propagation(v));
++
++   ASSERT_EQ(2, block->end_ip);
++   EXPECT_EQ(producer, instruction(block, 0));
++   EXPECT_EQ(retest, instruction(block, 1));
++   EXPECT_EQ(select, instruction(block, 2));
++}
++
  TEST_F(cmod_propagation_vec4_test, mul_cmp_different_channels_vec4)
  {
     const vec4_builder bld = vec4_builder(v).at_end();
 diff --git a/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp b/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp
-index 8f847d9..78219b7 100644
+index 8f847d9..d00f215 100644
 --- a/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp
 +++ b/src/intel/compiler/elk/elk_vec4_cmod_propagation.cpp
-@@ -132,8 +132,8 @@ opt_cmod_propagation_local(elk_bblock_t *block, vec4_visitor *v)
+@@ -22,6 +22,8 @@ writemasks_incompatible(const vec4_instruction *earlier,
+ {
+    return (earlier->dst.writemask != WRITEMASK_X &&
+            earlier->dst.writemask != WRITEMASK_XYZW) ||
++          (earlier->dst.writemask == WRITEMASK_X &&
++           ELK_GET_SWZ(later->src[0].swizzle, 0) != ELK_SWIZZLE_X) ||
+           (earlier->dst.writemask == WRITEMASK_XYZW &&
+            later->src[0].swizzle != ELK_SWIZZLE_XYZW) ||
+           (later->dst.writemask & ~earlier->dst.writemask) != 0;
+@@ -132,8 +134,8 @@ opt_cmod_propagation_local(elk_bblock_t *block, vec4_visitor *v)
                 break;
              }
  
@@ -156,7 +194,7 @@ index 8f847d9..78219b7 100644
               */
              if (inst->conditional_mod == ELK_CONDITIONAL_NZ &&
                  (inst->src[0].type == ELK_REGISTER_TYPE_D ||
-@@ -149,78 +149,12 @@ opt_cmod_propagation_local(elk_bblock_t *block, vec4_visitor *v)
+@@ -149,78 +151,12 @@ opt_cmod_propagation_local(elk_bblock_t *block, vec4_visitor *v)
                    scan_inst->dst.writemask == WRITEMASK_Z) ||
                   (inst->src[0].swizzle == ELK_SWIZZLE_WWWW &&
                    scan_inst->dst.writemask == WRITEMASK_W))) {

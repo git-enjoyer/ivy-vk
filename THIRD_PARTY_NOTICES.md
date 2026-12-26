@@ -4,7 +4,7 @@
 
 The patch series modifies [Mesa](https://gitlab.freedesktop.org/mesa/mesa) at tag `mesa-26.3.1`, commit `fec8830e9c94b1d67f3d8469467d5529fb2978cd`. Patch context, changed code derived from existing source and the ELK test context contain upstream Mesa material. See [Mesa's file-specific licensing policy](https://docs.mesa3d.org/license.html). The applied patches leave the original source-file notices intact.
 
-The following paths are relative to the upstream Mesa tree. All 11 were checked at the pinned revision:
+The following paths are relative to the upstream Mesa tree. All 13 were checked at the pinned revision:
 
 | Paths | Upstream notice |
 | --- | --- |
@@ -12,6 +12,8 @@ The following paths are relative to the upstream Mesa tree. All 11 were checked 
 | `src/intel/compiler/elk/elk_test_vec4_cmod_propagation.cpp`, `elk_vec4_cmod_propagation.cpp` | Copyright © 2015 Intel Corporation; `SPDX-License-Identifier: MIT` |
 | `src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp` | Copyright © 2018 Intel Corporation; `SPDX-License-Identifier: MIT` |
 | `src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp` | Copyright © 2014 Intel Corporation; `SPDX-License-Identifier: MIT` |
+| `src/intel/compiler/elk/elk_vec4_live_variables.cpp` | Copyright © 2012 Intel Corporation; `SPDX-License-Identifier: MIT` |
+| `src/intel/compiler/elk/elk_vec4_nir.cpp` | Copyright © 2015 Intel Corporation; `SPDX-License-Identifier: MIT` |
 
 The affected HASVK files contain this MIT notice (the copyright line applies to those files; the ELK notices are listed above):
 

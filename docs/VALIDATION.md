@@ -36,7 +36,7 @@ The Patch 005 test configuration used no Vulkan pipeline cache and there were no
 
 ## Historical DXVK 2.6.2 through Wine
 
-The 004b.4 replay used the 004b.3 driver, official x86-64 DXVK 2.6.2 and `hasvk_report_vk_1_3_version=true`. The D3D11 cube and tessellation processes both exited 0 at feature level 11_0. Captures verified scene labels and overlays; they did not verify all geometry or pixels. The project maintainer separately reported Crystal Project Demo gameplay at a 30 FPS cap. The archived manual run logs corroborate DXVK startup, but the visual gameplay assessment is the maintainer's observation.
+The 004b.4 replay used the 004b.3 driver, official x86-64 DXVK 2.6.2 and `hasvk_report_vk_1_3_version=true`. The D3D11 cube and tessellation processes both exited 0 at feature level 11_0. Captures verified scene labels and overlays; they did not verify all geometry or pixels. The project maintainer separately reported a third-party D3D11 demo running at a 30 FPS cap. The archived manual run logs corroborate DXVK startup, but the visual gameplay assessment is the maintainer's observation.
 
 These runs were historical controls on earlier driver builds. No full Patch 005 DXVK gameplay regression or DXVK 2.7 run is recorded here. See [Limitations](LIMITATIONS.md) for what the version override does and which hard requirements are still missing.
 

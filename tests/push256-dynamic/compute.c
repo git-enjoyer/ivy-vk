@@ -13,18 +13,20 @@ static uint32_t memtype(VkPhysicalDevice gpu,uint32_t bits) {
     for(uint32_t i=0;i<p.memoryTypeCount;i++) if((bits&(1u<<i))&&(p.memoryTypes[i].propertyFlags&flags)==flags) return i;
     fprintf(stderr,"No host-visible coherent memory type\n");exit(2);
 }
+static int is_ivb_pci(uint32_t vendor,uint32_t device) { return vendor==0x8086 && (device==0x0152||device==0x0156||device==0x015a||device==0x0162||device==0x0166||device==0x016a); }
+static int parse_u32(const char *s,unsigned *out) { if(!s||!*s||*s=='-')return 0; char *e=NULL; unsigned long v=strtoul(s,&e,10); if(!e||*e!='\0'||v>0xfffffffful)return 0; *out=(unsigned)v; return 1; }
 static uint32_t value(unsigned word) { return 0x13579bdfu ^ (0x9e3779b9u * (word+1u)); }
 int main(int argc,char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
     if(argc!=4){fprintf(stderr,"Usage: %s 0|128 128|256 shader.spv\n",argv[0]);return 2;}
-    unsigned offset=(unsigned)strtoul(argv[1],NULL,10),size=(unsigned)strtoul(argv[2],NULL,10);
+    unsigned offset=0,size=0; if(!parse_u32(argv[1],&offset)||!parse_u32(argv[2],&size))return 2;
     if(!((offset==0&&(size==128||size==256))||(offset==128&&size==128)))return 2;
     VkApplicationInfo app={ST(APPLICATION_INFO),.pApplicationName="IvyVK push constant probe",.apiVersion=VK_API_VERSION_1_2};
     VkInstanceCreateInfo ici={ST(INSTANCE_CREATE_INFO),.pApplicationInfo=&app};VkInstance inst;CHECK(vkCreateInstance(&ici,NULL,&inst));
     uint32_t n=0;CHECK(vkEnumeratePhysicalDevices(inst,&n,NULL));if(n!=1){fprintf(stderr,"Select exactly one ICD (found %u devices)\n",n);return 2;}
     VkPhysicalDevice gpu;CHECK(vkEnumeratePhysicalDevices(inst,&n,&gpu));VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(gpu,&props);
     printf("GPU: %s (PCI %04x:%04x) | maxPushConstantsSize=%u | offset=%u size=%u\n",props.deviceName,props.vendorID,props.deviceID,props.limits.maxPushConstantsSize,offset,size);
-    if(props.vendorID!=0x8086||props.deviceID!=0x0166){fprintf(stderr,"Unexpected GPU; refusing probe\n");return 2;}
+    if(!is_ivb_pci(props.vendorID,props.deviceID)){fprintf(stderr,"Unexpected GPU; refusing probe\n");vkDestroyInstance(inst,NULL);return 2;}
     if(offset+size>props.limits.maxPushConstantsSize){puts("SKIP: requested range exceeds advertised limit");vkDestroyInstance(inst,NULL);return 77;}
     n=0;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,NULL);VkQueueFamilyProperties *qs=calloc(n,sizeof(*qs));if(!qs)return 2;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,qs);
     uint32_t qf=0;while(qf<n&&!(qs[qf].queueFlags&VK_QUEUE_COMPUTE_BIT))qf++;free(qs);if(qf==n)return 2;

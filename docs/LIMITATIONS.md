@@ -10,12 +10,12 @@ All six experiments default off. Set only the switches needed for a specific pro
 | --- | --- | --- |
 | `IVYVK_EXPERIMENTAL_BORDER_COLOR` | Advertise `VK_EXT_custom_border_color` on Ivy Bridge | Narrow format-specified custom floating-point case. Integer custom colors and the extension's full sampling semantics are not established. |
 | `IVYVK_EXPERIMENTAL_INT_BORDER` | Enable explicit integer-border lowering | Normalized nearest, immutable 2D integer samplers in compute, explicit LOD 0, standard opaque-white border. General integer samplers and custom integer borders are unverified. |
-| `IVYVK_EXPERIMENTAL_PUSH256` | Report a 256-byte push-constant limit (default 128 bytes) | Tested ranges and stages only. Patch 003 also changes internal storage and offsets independently of the reported limit. |
-| `IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT` | Lower dynamic vertex push-constant indexing | Workaround for tested vertex accesses; can increase shader size. |
+| `IVYVK_EXPERIMENTAL_PUSH256` | Report a 256-byte push-constant limit (default 128 bytes) | Tested ranges and stages only. Patch 003 unconditionally expands `anv_push_constants` by 128 bytes (+4 compute CURBE GRFs when offset 0 is pushed) and fixes IVB constant offsets even when disabled. |
+| `IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT` | Lower dynamic vec4 (VS/TCS/TES/GS) push-constant indexing | Workaround for Gen7 vec4 stages; can increase shader size. Historical GPU validation focused on vertex stage. |
 | `IVYVK_EXPERIMENTAL_INT64` | Advertise `shaderInt64` with existing software lowering | Tested arithmetic and stage coverage is limited. Division was expensive in compiler output. No Int64 atomics or buffer device address follows from `shaderInt64`. |
 | `IVYVK_EXPERIMENTAL_PIPELINE_LIBRARY` | Register standalone `VK_KHR_pipeline_library` revision 1 on Ivy Bridge (literal `1` only) | Complete pipelines and an empty library list. No graphics library creation/linking, ray-tracing pipeline or shader enqueue support. |
 
-The two shared ELK corrections apply regardless of the switches. Use an actual stock build for a stock control.
+The shared ELK corrections (`004b.2`, `004b.3`, `004d`) apply regardless of the switches. Use an actual stock build for a stock control.
 
 ## Application compatibility and performance
 

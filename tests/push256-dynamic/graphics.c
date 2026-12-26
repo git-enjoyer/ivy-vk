@@ -13,6 +13,8 @@ static uint32_t memtype(VkPhysicalDevice gpu,uint32_t bits) {
     for(uint32_t i=0;i<p.memoryTypeCount;i++) if((bits&(1u<<i))&&(p.memoryTypes[i].propertyFlags&flags)==flags) return i;
     fprintf(stderr,"No host-visible coherent memory type\n");exit(2);
 }
+static int is_ivb_pci(uint32_t vendor,uint32_t device) { return vendor==0x8086 && (device==0x0152||device==0x0156||device==0x015a||device==0x0162||device==0x0166||device==0x016a); }
+static int parse_u32(const char *s,unsigned *out) { if(!s||!*s||*s=='-')return 0; char *e=NULL; unsigned long v=strtoul(s,&e,10); if(!e||*e!='\0'||v>0xfffffffful)return 0; *out=(unsigned)v; return 1; }
 static uint32_t value(unsigned word) { return 0x13579bdfu ^ (0x9e3779b9u * (word+1u)); }
 
 static VkShaderModule shader(VkDevice dev,const char *path) {
@@ -33,7 +35,7 @@ int main(int argc,char **argv) {
      * accept legacy "vs" and "fs" positional tokens for compatibility with recorded invocations.
      */
     if(strcmp(argv[1],"vs")&&strcmp(argv[1],"fs")&&strcmp(argv[1],"vs+fs"))return 2;
-    unsigned offset=(unsigned)strtoul(argv[2],NULL,10),size=(unsigned)strtoul(argv[3],NULL,10);
+    unsigned offset=0,size=0; if(!parse_u32(argv[2],&offset)||!parse_u32(argv[3],&size))return 2;
     if(!((offset==0&&(size==128||size==256))||(offset==128&&size==128)))return 2;
     VkShaderStageFlags stage=VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     const unsigned width=size/16,height=2,words=size/4;
@@ -42,12 +44,12 @@ int main(int argc,char **argv) {
     uint32_t n=0;CHECK(vkEnumeratePhysicalDevices(inst,&n,NULL));if(n!=1){fprintf(stderr,"Select exactly one ICD\n");return 2;}
     VkPhysicalDevice gpu;CHECK(vkEnumeratePhysicalDevices(inst,&n,&gpu));VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(gpu,&props);
     printf("GPU: %s (PCI %04x:%04x) | maxPushConstantsSize=%u | stage=vs+fs offset=%u size=%u\n",props.deviceName,props.vendorID,props.deviceID,props.limits.maxPushConstantsSize,offset,size);
-    if(props.vendorID!=0x8086||props.deviceID!=0x0166)return 2;
+    if(!is_ivb_pci(props.vendorID,props.deviceID)){fprintf(stderr,"Unexpected GPU; refusing probe\n");vkDestroyInstance(inst,NULL);return 2;}
     if(offset+size>props.limits.maxPushConstantsSize){puts("SKIP: range exceeds advertised limit");vkDestroyInstance(inst,NULL);return 77;}
     const VkFormat format=VK_FORMAT_R32G32B32A32_UINT;
     VkFormatProperties fp;vkGetPhysicalDeviceFormatProperties(gpu,format,&fp);
     VkFormatFeatureFlags needed=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
-    if((fp.optimalTilingFeatures&needed)!=needed){puts("SKIP: integer color attachment unavailable");return 77;}
+    if((fp.optimalTilingFeatures&needed)!=needed){puts("SKIP: integer color attachment unavailable");vkDestroyInstance(inst,NULL);return 77;}
     n=0;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,NULL);VkQueueFamilyProperties *qs=calloc(n,sizeof(*qs));if(!qs)return 2;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,qs);
     uint32_t qf=0;while(qf<n&&!(qs[qf].queueFlags&VK_QUEUE_GRAPHICS_BIT))qf++;free(qs);if(qf==n)return 2;
     float pr=1;VkDeviceQueueCreateInfo qi={ST(DEVICE_QUEUE_CREATE_INFO),.queueFamilyIndex=qf,.queueCount=1,.pQueuePriorities=&pr};VkDeviceCreateInfo di={ST(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};VkDevice dev;CHECK(vkCreateDevice(gpu,&di,NULL,&dev));VkQueue queue;vkGetDeviceQueue(dev,qf,0,&queue);

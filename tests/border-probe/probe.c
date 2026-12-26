@@ -7,6 +7,7 @@
 #include <math.h>
 #define ST(s) .sType=VK_STRUCTURE_TYPE_##s
 #define CHECK(expr) do { VkResult r_=(expr); if(r_!=VK_SUCCESS){fprintf(stderr,"ERROR %s: %d\n",#expr,r_);exit(2);} } while(0)
+static int is_ivb_pci(uint32_t vendor,uint32_t device) { return vendor==0x8086 && (device==0x0152||device==0x0156||device==0x015a||device==0x0162||device==0x0166||device==0x016a); }
 static VkPhysicalDevice gpu;
 static VkDevice dev;
 static uint32_t memtype(uint32_t bits, VkMemoryPropertyFlags flags) {
@@ -38,7 +39,7 @@ int main(int argc,char **argv) {
     CHECK(vkEnumeratePhysicalDevices(inst,&n,&gpu));
     VkPhysicalDeviceProperties props; vkGetPhysicalDeviceProperties(gpu,&props);
     printf("GPU: %s (PCI %04x:%04x) | %s %s\n",props.deviceName,props.vendorID,props.deviceID,argv[1],argv[2]);
-    if(props.vendorID!=0x8086||props.deviceID!=0x0166){fprintf(stderr,"Unexpected GPU; refusing probe\n");return 2;}
+    if(!is_ivb_pci(props.vendorID,props.deviceID)){fprintf(stderr,"Unexpected GPU; refusing probe\n");vkDestroyInstance(inst,NULL);return 2;}
     const char *ext=VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     VkPhysicalDeviceCustomBorderColorFeaturesEXT feature={ST(PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT)};
     if(custom){

@@ -9,7 +9,7 @@ Experimental Mesa **HASVK** and **ELK** patch series for **Intel Ivy Bridge (Gen
 
 ## What It Changes
 
-- **Touched components:** 7 files in `src/intel/vulkan_hasvk/` and 4 files in `src/intel/compiler/elk/` (two vec4 passes + unit tests).
+- **Touched components:** 7 files in `src/intel/vulkan_hasvk/` and 6 files in `src/intel/compiler/elk/` (vec4 cmod/DCE/liveness/constant fixes + unit tests).
 - **Untouched:** System Mesa, OpenGL (Crocus), modern Intel ANV, Nouveau/NVK, DXVK, Wine, and Linux kernel drivers (`i915`).
 - **Reference hardware:** Intel HD Graphics 4000 (Ivy Bridge GT2, PCI `8086:0166`), Linux Wayland + `i915`, native physical-device API **Vulkan 1.2.363**.
 
@@ -20,13 +20,14 @@ Experimental Mesa **HASVK** and **ELK** patch series for **Intel Ivy Bridge (Gen
 | [001](patches/ivyvk-001-experimental-border-color.patch) | Opt-in `VK_EXT_custom_border_color` (narrow format-specified float case) |
 | [002](patches/ivyvk-002-immutable-int-border-probe.patch) | Lowering for opaque-white borders on eligible immutable 2D integer samplers (compute) |
 | [003](patches/ivyvk-003-experimental-push256.patch) | Opt-in 256-byte push-constant limit (up from 128 bytes) |
-| [003a](patches/ivyvk-003a-vs-push-indirect.patch) | Workaround for incorrect dynamic vertex push-constant reads |
+| [003a](patches/ivyvk-003a-vs-push-indirect.patch) | Workaround for incorrect dynamic vec4 (VS/TCS/TES/GS) push-constant reads |
 | [004](patches/ivyvk-004-experimental-shader-int64.patch) | Opt-in software `shaderInt64` lowering |
 | [004b.2](patches/ivyvk-004b2-vec4-cmod.patch) | Fix ELK vec4 conditional-modifier propagation across differing writemasks |
-| [004b.3](patches/ivyvk-004b3-vec4-dce.patch) | Fix ELK vec4 predicate liveness and null-destination writemasks |
+| [004b.3](patches/ivyvk-004b3-vec4-dce.patch) | Fix ELK vec4 predicate liveness (intra- and inter-block) and null-destination writemasks |
+| [004d](patches/ivyvk-004d-vec4-const-u64.patch) | Fix ELK vec4 64-bit constant deduplication (`u64` bitwise compare instead of `f64`) |
 | [005](patches/ivyvk-005-pipeline-library.patch) | Opt-in standalone `VK_KHR_pipeline_library` rev 1 registration (no GPL creation/linking) |
 
-All six `IVYVK_EXPERIMENTAL_*` switches **default off**. Both ELK fixes (`004b.2`, `004b.3`) and internal push-constant plumbing (`003`) are always active in the built binary.
+All six `IVYVK_EXPERIMENTAL_*` switches **default off**. The ELK fixes (`004b.2`, `004b.3`, `004d`) and internal push-constant plumbing (`003`) are always active in the built binary.
 
 ---
 
@@ -64,9 +65,11 @@ cat > "$ivy_dir/current/ivyvk_icd.x86_64.json" <<EOF
 EOF
 
 # Smoke check (all experimental switches off)
-VK_DRIVER_FILES="$ivy_dir/current/ivyvk_icd.x86_64.json" \
-MESA_SHADER_CACHE_DIR="$ivy_dir/cache" \
-timeout 20s vulkaninfo --summary
+env -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES \
+    -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
+    VK_DRIVER_FILES="$ivy_dir/current/ivyvk_icd.x86_64.json" \
+    MESA_SHADER_CACHE_DIR="$ivy_dir/cache" \
+    timeout 20s vulkaninfo --summary
 )
 ```
 

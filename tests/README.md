@@ -1,13 +1,13 @@
 # Standalone sampler and push-constant probes
 
-These are source fixtures for the selected 001–003a cases in the [validation record](../docs/VALIDATION.md). They target Ivy Bridge GT2 (`8086:0166`) and refuse to run unless Vulkan selects exactly one physical device with that PCI ID. Use the checked-in shader source and the matching fixture arguments below. This package was inspected, and its build scripts were compiled successfully in a temporary copy on 2026-12-18 (with two non-fatal indentation warnings); no GPU run was part of that check.
+These are source fixtures for the selected 001–003a cases in the [validation record](../docs/VALIDATION.md). They target Ivy Bridge GPUs (`8086:0152`, `0156`, `015a`, `0162`, `0166`, `016a`; reference hardware `8086:0166`) and refuse to run unless Vulkan selects exactly one matching Ivy Bridge physical device. Use the checked-in shader source and the matching fixture arguments below.
 
 ## Build and select an ICD
 
 Dependencies: a C compiler, Vulkan loader development headers/library, `glslangValidator`, `spirv-val` and `timeout` from GNU coreutils. Build one fixture at a time from the repository root, for example:
 
 ```sh
-(cd tests/border-matrix && sh build.sh)
+sh tests/border-matrix/build.sh
 ```
 
 Each `build.sh` produces a local host executable and SPIR-V files inside its fixture directory. Use a disposable working copy if you want to keep those outputs separate. The build scripts validate generated SPIR-V with `spirv-val --target-env vulkan1.2` and do not run Vulkan.

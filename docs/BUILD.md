@@ -25,7 +25,7 @@ test "$(git rev-parse HEAD)" = "$base"
 test "$(git rev-parse 'refs/tags/mesa-26.3.1^{commit}')" = "$base"
 test -z "$(git status --porcelain)"
 
-# Apply the accepted eight-patch series.
+# Apply the patch series.
 while IFS= read -r patch; do
     git apply --check -- "$repo/patches/$patch"
     git apply -- "$repo/patches/$patch"
@@ -91,7 +91,7 @@ git diff --check
 )
 ```
 
-The order is 001, 002, 003, 003a, 004, 004b.2, 004b.3, 005. For a true stock control, use an unmodified HASVK from a separate build or the distribution's existing HASVK ICD.
+The order is 001, 002, 003, 003a, 004, 004b.2, 004b.3, 004d, 005. For a true stock control, use an unmodified HASVK from a separate build or the distribution's existing HASVK ICD.
 
 ## Build and select the local driver
 

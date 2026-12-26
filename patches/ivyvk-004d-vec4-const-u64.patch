@@ -1,0 +1,13 @@
+diff --git a/src/intel/compiler/elk/elk_vec4_nir.cpp b/src/intel/compiler/elk/elk_vec4_nir.cpp
+index 324cbfe..673d53c 100644
+--- a/src/intel/compiler/elk/elk_vec4_nir.cpp
++++ b/src/intel/compiler/elk/elk_vec4_nir.cpp
+@@ -342,7 +342,7 @@ vec4_visitor::nir_emit_load_const(nir_load_const_instr *instr)
+          if ((instr->def.bit_size == 32 &&
+               instr->value[i].u32 == instr->value[j].u32) ||
+              (instr->def.bit_size == 64 &&
+-              instr->value[i].f64 == instr->value[j].f64)) {
++              instr->value[i].u64 == instr->value[j].u64)) {
+             writemask |= 1 << j;
+          }
+       }

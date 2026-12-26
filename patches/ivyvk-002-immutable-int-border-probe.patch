@@ -1,5 +1,5 @@
 diff --git a/src/intel/vulkan_hasvk/anv_descriptor_set.c b/src/intel/vulkan_hasvk/anv_descriptor_set.c
-index fbe0b32..3a51590 100644
+index fbe0b32..292578f 100644
 --- a/src/intel/vulkan_hasvk/anv_descriptor_set.c
 +++ b/src/intel/vulkan_hasvk/anv_descriptor_set.c
 @@ -704,10 +704,14 @@ static void
@@ -18,11 +18,58 @@ index fbe0b32..3a51590 100644
     _mesa_blake3_update(ctx, sampler->conversion,
                       sizeof(*sampler->conversion));
  }
+@@ -1468,13 +1472,32 @@ anv_descriptor_set_write_image_view(struct anv_device *device,
+       memset(desc_data, 0, sizeof(desc_data));
+ 
+       for (unsigned p = 0; p < image_view->n_planes; p++) {
++         const struct isl_swizzle swiz = image_view->planes[p].isl.swizzle;
++         uint8_t ch[4] = {
++            (uint8_t)swiz.r,
++            (uint8_t)swiz.g,
++            (uint8_t)swiz.b,
++            (uint8_t)swiz.a,
++         };
++         const enum isl_format fmt = image_view->planes[p].isl.format;
++         if (isl_format_has_int_channel(fmt)) {
++            const struct isl_format_layout *fmtl = isl_format_get_layout(fmt);
++            if (fmtl->channels.r.bits > 0) {
++               for (unsigned c = 0; c < 4; c++) {
++                  if (ch[c] == ISL_CHANNEL_SELECT_GREEN &&
++                      fmtl->channels.g.bits == 0)
++                     ch[c] = ISL_CHANNEL_SELECT_ZERO;
++                  else if (ch[c] == ISL_CHANNEL_SELECT_BLUE &&
++                           fmtl->channels.b.bits == 0)
++                     ch[c] = ISL_CHANNEL_SELECT_ZERO;
++                  else if (ch[c] == ISL_CHANNEL_SELECT_ALPHA &&
++                           fmtl->channels.a.bits == 0)
++                     ch[c] = ISL_CHANNEL_SELECT_ONE;
++               }
++            }
++         }
+          desc_data[p] = (struct anv_texture_swizzle_descriptor) {
+-            .swizzle = {
+-               (uint8_t)image_view->planes[p].isl.swizzle.r,
+-               (uint8_t)image_view->planes[p].isl.swizzle.g,
+-               (uint8_t)image_view->planes[p].isl.swizzle.b,
+-               (uint8_t)image_view->planes[p].isl.swizzle.a,
+-            },
++            .swizzle = { ch[0], ch[1], ch[2], ch[3] },
+          };
+       }
+       memcpy(desc_map, desc_data,
 diff --git a/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c b/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c
-index d1da8df..c63c8a0 100644
+index d1da8df..8eb15c9 100644
 --- a/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c
 +++ b/src/intel/vulkan_hasvk/anv_nir_apply_pipeline_layout.c
-@@ -1146,6 +1146,105 @@ lower_gfx7_tex_swizzle(nir_builder *b, nir_tex_instr *tex, unsigned plane,
+@@ -26,6 +26,7 @@
+ #include "compiler/elk/elk_nir.h"
+ #include "util/mesa-blake3.h"
+ #include "util/set.h"
++#include "util/u_debug.h"
+ 
+ /* Sampler tables don't actually have a maximum size but we pick one just so
+  * that we don't end up emitting too much state on-the-fly.
+@@ -1146,6 +1147,108 @@ lower_gfx7_tex_swizzle(nir_builder *b, nir_tex_instr *tex, unsigned plane,
     nir_def_rewrite_uses_after(&tex->def, swiz_tex_res);
  }
  
@@ -54,7 +101,7 @@ index d1da8df..c63c8a0 100644
 +   if (ti < 0 || si < 0 || ci < 0 || li < 0 ||
 +       tex->src[ci].src.ssa->bit_size != 32 ||
 +       !nir_src_is_const(tex->src[li].src) ||
-+       nir_src_as_uint(tex->src[li].src) != 0)
++       nir_src_as_float(tex->src[li].src) != 0.0)
 +      return;
 +
 +   nir_deref_instr *td = nir_src_as_deref(tex->src[ti].src);
@@ -75,7 +122,8 @@ index d1da8df..c63c8a0 100644
 +       !binding->immutable_samplers[0]->ivyvk_int_border_probe)
 +      return;
 +
-+   fprintf(stderr, "IvyVK: lowering immutable 2D integer border sample at LOD 0\n");
++   if (debug_get_bool_option("IVYVK_DEBUG", false))
++      fprintf(stderr, "IvyVK: lowering immutable 2D integer border sample at LOD 0\n");
 +   b->cursor = nir_before_instr(&tex->instr);
 +   nir_def *coord = tex->src[ci].src.ssa;
 +   nir_def *zero = nir_imm_int(b, 0);
@@ -97,17 +145,19 @@ index d1da8df..c63c8a0 100644
 +   for (unsigned c = 0; c < 2; c++) {
 +      nir_def *u = nir_channel(b, coord, c);
 +      nir_def *dim = nir_channel(b, &size->def, c);
-+      nir_def *lo = nir_flt(b, u, nir_imm_float(b, 0.0f));
-+      nir_def *hi = nir_fge(b, u, nir_imm_float(b, 1.0f));
-+      outside = nir_ior(b, outside, nir_ior(b, lo, hi));
++      /* Treat NaN as out of bounds so it selects the border color cleanly. */
++      nir_def *in_bounds = nir_iand(b,
++                                    nir_fge(b, u, nir_imm_float(b, 0.0f)),
++                                    nir_flt(b, u, nir_imm_float(b, 1.0f)));
++      outside = nir_ior(b, outside, nir_inot(b, in_bounds));
 +      /* Clamp the fetch itself to a valid texel, including on the border
-+       * path.  Non-finite and exact fixed-point boundary behavior are not
-+       * covered by this initial experiment.
++       * path, guarding both lower and upper integer bounds.
 +       */
 +      nir_def *bounded = nir_fclamp(b, u, nir_imm_float(b, 0.0f),
 +                                   nir_imm_float(b, 1.0f));
 +      nir_def *scaled = nir_fmul(b, bounded, nir_i2f32(b, dim));
-+      ij[c] = nir_imin(b, nir_f2i32(b, scaled), nir_iadd_imm(b, dim, -1));
++      ij[c] = nir_imin(b, nir_imax(b, nir_f2i32(b, scaled), zero),
++                       nir_iadd_imm(b, dim, -1));
 +   }
 +   nir_def *fetch_coord = nir_vec2(b, ij[0], ij[1]);
 +   nir_src_rewrite(&tex->src[ci].src, fetch_coord);
@@ -128,7 +178,7 @@ index d1da8df..c63c8a0 100644
  static bool
  lower_tex(nir_builder *b, nir_tex_instr *tex,
            struct apply_pipeline_layout_state *state)
-@@ -1158,6 +1257,8 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
+@@ -1158,6 +1261,8 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
     if (state->pdevice->info.verx10 == 70)
        lower_gfx7_tex_swizzle(b, tex, plane, state);
  
@@ -152,7 +202,7 @@ index 07996ca..eb9e392 100644
  
  #define ANV_PIPELINE_STATISTICS_MASK 0x000007ff
 diff --git a/src/intel/vulkan_hasvk/genX_state.c b/src/intel/vulkan_hasvk/genX_state.c
-index 1b8d78e..f063bf9 100644
+index cfc94ee..dee7798 100644
 --- a/src/intel/vulkan_hasvk/genX_state.c
 +++ b/src/intel/vulkan_hasvk/genX_state.c
 @@ -38,6 +38,7 @@
@@ -163,7 +213,7 @@ index 1b8d78e..f063bf9 100644
  
  static VkResult
  init_render_queue_state(struct anv_queue *queue)
-@@ -397,6 +398,26 @@ VkResult genX(CreateSampler)(
+@@ -397,6 +398,25 @@ VkResult genX(CreateSampler)(
  
     sampler->n_planes = 1;
  
@@ -184,8 +234,7 @@ index 1b8d78e..f063bf9 100644
 +      !pCreateInfo->anisotropyEnable && !pCreateInfo->compareEnable &&
 +      !pCreateInfo->unnormalizedCoordinates &&
 +      pCreateInfo->addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER &&
-+      pCreateInfo->addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER &&
-+      pCreateInfo->addressModeW == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
++      pCreateInfo->addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
 +
     uint32_t border_color_stride = GFX_VERx10 == 75 ? 512 : 64;
     uint32_t border_color_offset;
