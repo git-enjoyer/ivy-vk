@@ -2,7 +2,7 @@
 
 ## Mesa HASVK and ELK
 
-The patch series modifies [Mesa](https://gitlab.freedesktop.org/mesa/mesa) at tag `mesa-26.3.1`, commit `fec8830e9c94b1d67f3d8469467d5529fb2978cd`. Patch context, changed code derived from existing source and the ELK test context contain upstream Mesa material. See [Mesa's file-specific licensing policy](https://docs.mesa3d.org/license.html). The applied patches leave the original source-file notices intact.
+The patch series modifies [Mesa](https://gitlab.freedesktop.org/mesa/mesa) at tag `mesa-26.3.3`, commit `fdf425f62482414d8de33b623f2519819b5cb6a0`. This base includes the Mesa 26.3.2 upstream fixes for `vkCmdWaitEvents2` handling and WSI swapchain image type. Patch context, changed code derived from existing source and the ELK test context contain upstream Mesa material. See [Mesa's file-specific licensing policy](https://docs.mesa3d.org/license.html). The applied patches leave the original source-file notices intact.
 
 The following paths are relative to the upstream Mesa tree. All 13 were checked at the pinned revision:
 

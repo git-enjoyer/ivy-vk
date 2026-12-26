@@ -1,8 +1,6 @@
 # Isolated HASVK build
 
-**Verified:** Mesa tag `mesa-26.3.1` resolves to `fec8830e9c94b1d67f3d8469467d5529fb2978cd`. The complete series applied in a temporary index against that commit, producing the 11 accepted source files byte for byte. The release configuration below comes from the existing local Meson build, and the library target was built historically for Patch 005.
-
-**Untested in publication preparation:** the fresh clone, full Meson setup and manifest-based launch. No build or GPU test was run during source verification. The packaged test build scripts were later compiled in a temporary copy; no GPU test commands were run for that check. Toolchain and dependency changes can alter the output.
+**Verified:** Mesa tag `mesa-26.3.3` resolves to `fdf425f62482414d8de33b623f2519819b5cb6a0`. The complete series applies cleanly against that commit with no patch changes, and the base includes the Mesa 26.3.2 upstream fixes for `vkCmdWaitEvents2` handling (`62deb4d`) and WSI swapchain image type (`ab1c09b`). On 2026-12-26 a fresh clone, the ELK unit-test build (44/44 passing), the release HASVK build below and the bounded GPU probes (10/10 passing) were verified; see [Validation](VALIDATION.md). Toolchain and dependency changes can alter the output.
 
 ## Quick start
 
@@ -13,16 +11,16 @@ Run from the publication repository root on a Linux x86-64 host with the [depend
 set -eu
 repo="$(pwd -P)"
 mesa_tree="$(pwd -P)/../mesa-ivyvk-build"
-base=fec8830e9c94b1d67f3d8469467d5529fb2978cd
+base=fdf425f62482414d8de33b623f2519819b5cb6a0
 
 # Verify checksums and create a separate pinned Mesa tree.
 (cd "$repo/patches" && sha256sum --strict -c SHA256SUMS)
 test ! -e "$mesa_tree" && test ! -L "$mesa_tree"
-git clone --branch mesa-26.3.1 --depth 1 \
+git clone --branch mesa-26.3.3 --depth 1 \
     https://gitlab.freedesktop.org/mesa/mesa.git "$mesa_tree"
 cd "$mesa_tree"
 test "$(git rev-parse HEAD)" = "$base"
-test "$(git rev-parse 'refs/tags/mesa-26.3.1^{commit}')" = "$base"
+test "$(git rev-parse 'refs/tags/mesa-26.3.3^{commit}')" = "$base"
 test -z "$(git status --porcelain)"
 
 # Apply the patch series.
@@ -72,15 +70,15 @@ Run in a POSIX shell from the publication repository root. Set `mesa_tree` to an
 set -eu
 patch_dir="$(pwd -P)/patches"
 mesa_tree="$(pwd -P)/../mesa-ivyvk-build"
-base=fec8830e9c94b1d67f3d8469467d5529fb2978cd
+base=fdf425f62482414d8de33b623f2519819b5cb6a0
 
 (cd "$patch_dir" && sha256sum --strict -c SHA256SUMS)
 test ! -e "$mesa_tree" && test ! -L "$mesa_tree" || exit 1
-git clone --branch mesa-26.3.1 --depth 1 \
+git clone --branch mesa-26.3.3 --depth 1 \
     https://gitlab.freedesktop.org/mesa/mesa.git "$mesa_tree"
 cd "$mesa_tree"
 test "$(git rev-parse HEAD)" = "$base"
-test "$(git rev-parse 'refs/tags/mesa-26.3.1^{commit}')" = "$base"
+test "$(git rev-parse 'refs/tags/mesa-26.3.3^{commit}')" = "$base"
 test -z "$(git status --porcelain)"
 
 while IFS= read -r patch; do

@@ -103,3 +103,18 @@ The four roles resolved to distinct libraries, inodes, SHA-256 digests and pipel
 ### Stock-control drift (2026-12-15)
 
 The recorded earlier validation runs used Mesa 26.3.1 builds and the stock package available at that time. On 2026-12-15 the system Mesa and vulkan-intel packages moved to `1:26.3.2-1` (Mesa 26.3.2), which includes upstream HASVK event-wait (`62deb4d`) and WSI swapchain image-type (`ab1c09b`) fixes absent from the pinned 26.3.1 baseline. The 2026-12-18 candidate validation exercised the 26.3.2 stock package separately as role `S`; it still exhibited the dynamic vertex push-read failure (0/640) and reported the same 203 feature fields. The accepted Patch 005 build was neither rebuilt nor repointed. Historical 26.3.1 validation records remain separate from these new stock-package comparisons, which do not establish the effects of the 26.3.2-only fixes.
+
+## Mesa 26.3.3 rebase verification (2026-12-26)
+
+This is a new verification run, separate from the historical 26.3.1, stock 26.3.2 and unpublished candidate records above. It does not rerun the historical feature-enumeration, pipeline-library or DXVK checks.
+
+- The accepted nine-patch series was rebased onto `mesa-26.3.3` (`fdf425f62482414d8de33b623f2519819b5cb6a0`, system packages `mesa` and `vulkan-intel` `1:26.3.3-1`). All nine patches applied cleanly with no patch-file changes, and `git diff --check` passed. This base includes the upstream Mesa 26.3.2 `vkCmdWaitEvents2` handling (`62deb4d`) and WSI swapchain image-type (`ab1c09b`) fixes.
+- ELK unit tests (`cmod_propagation_vec4_test.*:dead_code_eliminate_vec4_test.*`): **44/44 passed** (29 cmod + 15 DCE).
+- Isolated release HASVK built with the documented `docs/BUILD.md` flags and `ninja -j1`: `libvulkan_intel_hasvk.so` SHA-256 `71123c469f73d27d2e23dfc7af87b9c8620c102af49c56f850db9b0105dd5a17`; generated development manifest `api_version` `1.3.363`.
+- All five test fixtures compiled with zero warnings and passed `spirv-val --target-env vulkan1.2`.
+- Bounded GPU probes (**10/10 passed**) with the development manifest, `hasvk_report_vk_1_3_version=false`, `MESA_SHADER_CACHE_DISABLE=true` and 20-second process bounds:
+  - `border-matrix`: float, uint (`INT_BORDER=1`) and sint (`INT_BORDER=1`) standard cases each reported PASS (32/32 components each).
+  - `push256-probe`: low 128 (default off), full 256 and high 128 (`PUSH256=1`) each reported PASS on full upload and partial tail update.
+  - `push256-graphics`: `vs 0 256` and `fs 0 256` (`PUSH256=1`) each reported 64/64 per draw on full and partial uploads.
+  - `push256-dynamic`: `compute 0 256` (`PUSH256=1`) reported 512/512 per dispatch; `graphics vs 0 256` (`PUSH256=1`, `VS_PUSH_INDIRECT=1`) reported 64/64 per draw.
+- `vulkaninfo --summary` on both the build manifest and the installed side-by-side manifest reported physical-device `apiVersion` 1.2.363, driver version 26.3.3, and `driverInfo` `Mesa 26.3.3 (git-fdf425f624)` on Intel HD Graphics 4000 (`8086:0166`). The installed manifest at `~/.local/share/ivy-vk/current/ivyvk_icd.x86_64.json` uses the generated manifest's `api_version` `1.3.363`; no hangs, timeouts or device losses occurred.
