@@ -154,6 +154,7 @@ rm -rf "$HOME/.local/share/ivy-vk"
 - [docs/LIMITATIONS.md](docs/LIMITATIONS.md) — runtime switches, tested scope, and known limits
 - [docs/VALIDATION.md](docs/VALIDATION.md) — GPU readback matrix, compiler tests, and validation history
 - [tests/README.md](tests/README.md) — standalone Vulkan sampler and push-constant probes
+- [Indirect uniform research](docs/research/indirect/README.md) — CPU reproducer, experimental ELK patches and GS/TES readback tests outside the driver series
 - Research notes: [pipeline library](docs/research/005-pipeline-library.md) · [buffer device address](docs/research/006-buffer-device-address.md) · [descriptor indexing](docs/research/007-descriptor-indexing.md) · [IvyDXVK feasibility](docs/research/ivydxvk-001.md)
 
 ## Licensing

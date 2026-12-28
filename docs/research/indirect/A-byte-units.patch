@@ -1,0 +1,22 @@
+diff --git a/src/intel/compiler/elk/elk_vec4_generator.cpp b/src/intel/compiler/elk/elk_vec4_generator.cpp
+index 9b5af9c..0f5b7d2 100644
+--- a/src/intel/compiler/elk/elk_vec4_generator.cpp
++++ b/src/intel/compiler/elk/elk_vec4_generator.cpp
+@@ -1423,3 +1423,12 @@ generate_mov_indirect(struct elk_codegen *p,
+       assert(elk_is_single_value_swizzle(indirect.swizzle));
+-      indirect.subnr = (indirect.subnr * 4 + ELK_GET_SWZ(indirect.swizzle, 0));
++      const unsigned component = ELK_GET_SWZ(indirect.swizzle, 0);
++      if (p->devinfo->platform == INTEL_PLATFORM_IVB && type_sz(reg.type) == 4) {
++         /* Both subregister numbers are bytes at this point. The index is
++          * a UD. Select its low UW without rescaling its byte address.
++          */
++         imm_byte_offset = reg.nr * REG_SIZE + reg.subnr;
++         indirect.subnr += component * 4;
++      } else {
++         indirect.subnr = (indirect.subnr * 4 + component) * 2;
++      }
+
+@@ -1429,3 +1438,2 @@ generate_mov_indirect(struct elk_codegen *p,
+        */
+-      indirect.subnr *= 2;
+       indirect = stride(retype(indirect, ELK_REGISTER_TYPE_UW), 8, 4, 0);
