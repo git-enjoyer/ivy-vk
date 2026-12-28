@@ -1,0 +1,28 @@
+diff --git a/src/intel/compiler/elk/elk_vec4_generator.cpp b/src/intel/compiler/elk/elk_vec4_generator.cpp
+index 9b5af9c..f1dea71 100644
+--- a/src/intel/compiler/elk/elk_vec4_generator.cpp
++++ b/src/intel/compiler/elk/elk_vec4_generator.cpp
+@@ -1417,2 +1417,9 @@ generate_mov_indirect(struct elk_codegen *p,
+
++      /* Recenter the four byte offsets around 8. Keep the XXXX fast
++       * path unbiased because it omits the second ADD entirely.
++       */
++      const bool ivb_signed = p->devinfo->platform == INTEL_PLATFORM_IVB &&
++                              type_sz(reg.type) == 4 &&
++                              reg.swizzle != ELK_SWIZZLE_XXXX;
++
+       /* We need to move the indirect value into the address register.  In
+@@ -1431,3 +1438,3 @@ generate_mov_indirect(struct elk_codegen *p,
+       indirect = stride(retype(indirect, ELK_REGISTER_TYPE_UW), 8, 4, 0);
+-      elk_ADD(p, addr, indirect, elk_imm_uw(imm_byte_offset));
++      elk_ADD(p, addr, indirect, elk_imm_uw(imm_byte_offset + (ivb_signed ? 8 : 0)));
+
+@@ -1441,3 +1448,7 @@ generate_mov_indirect(struct elk_codegen *p,
+
+-         elk_ADD(p, addr, addr, elk_imm_uv(uv_swiz));
++         /* Toggle each nibble's sign bit: 0,4,8,12 become -8,-4,0,4. */
++         if (ivb_signed)
++            elk_ADD(p, addr, addr, elk_imm_v(uv_swiz ^ 0x88888888u));
++         else
++            elk_ADD(p, addr, addr, elk_imm_uv(uv_swiz));
+       }
