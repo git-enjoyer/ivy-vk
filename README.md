@@ -133,7 +133,7 @@ rm -rf "$HOME/.local/share/ivy-vk"
 
 - **Hard silicon limits:** Buffer device address (BDA) and descriptor indexing remain unavailable on Gen7, so unmodified DXVK 2.7+ and VKD3D-Proton are not supported.
 - **No conformance or performance claims:** Full Vulkan CTS has not been run. Recorded probes pass 21 complete-pipeline cases (3,776 exact readback checks) on the accepted Patch 005 baseline; see [docs/VALIDATION.md](docs/VALIDATION.md).
-- **Rolling distro updates (e.g., Arch Linux):** Package updates do not overwrite `~/.local/share/ivy-vk/`, though ABI changes in system libraries (`libdrm`, `libwayland-client`, `libstdc++`) may eventually require a rebuild. The pinned `mesa-26.3.3` base includes the upstream `vkCmdWaitEvents2` handling (`62deb4d`) and WSI swapchain image-type (`ab1c09b`) fixes introduced in Mesa 26.3.2.
+- **Rolling distro updates (e.g., Arch Linux):** Package updates do not overwrite `~/.local/share/ivy-vk/`, though ABI changes in system libraries (`libdrm`, `libwayland-client`, `libdisplay-info`, `libstdc++`) may eventually require a rebuild. Rebuild against the new shared-library soname rather than symlinking an old soname. The pinned `mesa-26.3.3` base includes the upstream `vkCmdWaitEvents2` handling (`62deb4d`) and WSI swapchain image-type (`ab1c09b`) fixes introduced in Mesa 26.3.2.
 - **Unpublished candidates:** Two separate experimental candidates (*VS signed-swizzle* and *VS-wide*) exist outside this repo and are **not** included in this accepted series (documented in [docs/VALIDATION.md](docs/VALIDATION.md#controlled-four-role-validation-2026-12-18)).
 
 ---
