@@ -1,6 +1,8 @@
 # Isolated HASVK build
 
-**Verified:** Mesa tag `mesa-26.3.3` resolves to `fdf425f62482414d8de33b623f2519819b5cb6a0`. The complete series applies cleanly against that commit with no patch changes, and the base includes the Mesa 26.3.2 upstream fixes for `vkCmdWaitEvents2` handling (`62deb4d`) and WSI swapchain image type (`ab1c09b`). On 2026-12-26 a fresh clone, the ELK unit-test build (44/44 passing), the release HASVK build below and the bounded GPU probes (10/10 passing) were verified; see [Validation](VALIDATION.md). Toolchain and dependency changes can alter the output.
+**Verified:** Mesa tag `mesa-26.3.3` resolves to `fdf425f62482414d8de33b623f2519819b5cb6a0`. The series through 005 applies cleanly against that commit with no patch changes, and the base includes the Mesa 26.3.2 upstream fixes for `vkCmdWaitEvents2` handling (`62deb4d`) and WSI swapchain image type (`ab1c09b`). On 2026-12-26 a fresh clone, the ELK unit-test build (44/44 passing), the release HASVK build below and the bounded GPU probes (10/10 passing) were verified; see [Validation](VALIDATION.md). Toolchain and dependency changes can alter the output.
+
+The quick start also applies the pending 005a patch. Its ELK and GPU checks still need a local run. To reproduce the earlier baseline, check out `17b0e1c` before following these steps.
 
 ## Quick start
 

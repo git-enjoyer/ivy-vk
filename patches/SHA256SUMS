@@ -7,3 +7,4 @@ d1abb328c8c2bea8b9ffecc26ab3e3bc36115ac81be5fee07d22cfb8cc8444e6  ivyvk-004-expe
 270405daae2ec538ef472b9ab06b054918dfca4fb75bc386d7e40de60d06cca6  ivyvk-004b3-vec4-dce.patch
 6421ecffd23c419d4d4164fd6b6719d6bbd4f935860e765d5419119538bf0804  ivyvk-004d-vec4-const-u64.patch
 c2e7d4299a045cfb5a05ecc939d170df12f73134625fd5683e724ae5ba2604d9  ivyvk-005-pipeline-library.patch
+fda43df948699d50b2fddee44dde3f5890faaf2af3a4b2a1e5d10f43f6ab6858  ivyvk-005a-swizzle-accumulator.patch

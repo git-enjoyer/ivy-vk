@@ -21,12 +21,24 @@ static VkDeviceMemory alloc(VkMemoryRequirements r,VkMemoryPropertyFlags flags) 
 }
 int main(int argc,char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
-    if(argc!=4 || (strcmp(argv[1],"float")&&strcmp(argv[1],"uint")&&strcmp(argv[1],"sint")) || (strcmp(argv[2],"standard")&&strcmp(argv[2],"custom"))) {
-        fprintf(stderr,"Usage: %s float|uint|sint standard|custom shader.spv\n",argv[0]); return 2;
+    if((argc!=4 && argc!=5) || (strcmp(argv[1],"float")&&strcmp(argv[1],"uint")&&strcmp(argv[1],"sint")) || (strcmp(argv[2],"standard")&&strcmp(argv[2],"custom"))) {
+        fprintf(stderr,"Usage: %s float|uint|sint standard|custom shader.spv [r8|rg8]\n",argv[0]); return 2;
     }
     int kind=!strcmp(argv[1],"float")?0:!strcmp(argv[1],"uint")?1:2;
     int custom=!strcmp(argv[2],"custom");
     VkFormat format=kind==0?VK_FORMAT_R32G32B32A32_SFLOAT:kind==1?VK_FORMAT_R32G32B32A32_UINT:VK_FORMAT_R32G32B32A32_SINT;
+    unsigned channels = 4;
+    if (argc == 5) {
+        if (!kind) return 2;
+        if (!strcmp(argv[4], "r8")) {
+            channels = 1;
+            format = kind == 1 ? VK_FORMAT_R8_UINT : VK_FORMAT_R8_SINT;
+        } else if (!strcmp(argv[4], "rg8")) {
+            channels = 2;
+            format = kind == 1 ? VK_FORMAT_R8G8_UINT : VK_FORMAT_R8G8_SINT;
+        } else return 2;
+        printf("Format %s, view ABGR\n", argv[4]);
+    }
     if(custom){fprintf(stderr,"This matrix only tests standard colors.\n");return 2;}
     VkClearColorValue border={0};
     if(kind==0){for(int i=0;i<4;i++) border.float32[i]=1.0f;}
@@ -40,6 +52,21 @@ int main(int argc,char **argv) {
         if(kind==0) pixels[t].float32[c]=(float)v/64.0f;
         else if(kind==1) pixels[t].uint32[c]=(uint32_t)v;
         else pixels[t].int32[c]=-v;
+    }
+    uint8_t packed[8] = {0};
+    if (channels < 4) {
+        /* Pack the upload first. The view selects A, B, G, R in that order. */
+        for (unsigned t = 0; t < 4; ++t)
+            for (unsigned c = 0; c < channels; ++c)
+                packed[t * channels + c] = (uint8_t)pixels[t].uint32[c];
+        for (unsigned t = 0; t <= 4; ++t) {
+            VkClearColorValue *v = t == 4 ? &border : &pixels[t];
+            const uint32_t r = v->uint32[0], g = v->uint32[1];
+            v->uint32[0] = 1;
+            v->uint32[1] = 0;
+            v->uint32[2] = channels == 2 ? g : 0;
+            v->uint32[3] = r;
+        }
     }
     VkApplicationInfo app={ST(APPLICATION_INFO),.pApplicationName="IvyVK border probe",.apiVersion=VK_API_VERSION_1_2};
     VkInstanceCreateInfo ici={ST(INSTANCE_CREATE_INFO),.pApplicationInfo=&app};
@@ -60,11 +87,17 @@ int main(int argc,char **argv) {
     VkImage image;VkImageCreateInfo im={ST(IMAGE_CREATE_INFO),.imageType=VK_IMAGE_TYPE_2D,.format=format,.extent={2,2,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,.tiling=VK_IMAGE_TILING_OPTIMAL,.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
     CHECK(vkCreateImage(dev,&im,NULL,&image));VkMemoryRequirements mr;vkGetImageMemoryRequirements(dev,image,&mr);VkDeviceMemory imem=alloc(mr,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);CHECK(vkBindImageMemory(dev,image,imem,0));
     VkImageSubresourceRange range={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-    VkImageView view;VkImageViewCreateInfo vi={ST(IMAGE_VIEW_CREATE_INFO),.image=image,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=format,.subresourceRange=range};CHECK(vkCreateImageView(dev,&vi,NULL,&view));
+    VkImageView view;VkImageViewCreateInfo vi={ST(IMAGE_VIEW_CREATE_INFO),.image=image,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=format,.subresourceRange=range};
+    if (channels < 4)
+        vi.components = (VkComponentMapping){VK_COMPONENT_SWIZZLE_A, VK_COMPONENT_SWIZZLE_B,
+                                             VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_R};
+    CHECK(vkCreateImageView(dev,&vi,NULL,&view));
     VkSamplerCreateInfo si={ST(SAMPLER_CREATE_INFO),.magFilter=VK_FILTER_NEAREST,.minFilter=VK_FILTER_NEAREST,.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST,.addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.maxLod=0,.borderColor=kind==0?VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE:VK_BORDER_COLOR_INT_OPAQUE_WHITE};
     VkSampler sampler;CHECK(vkCreateSampler(dev,&si,NULL,&sampler));
     VkBuffer buf;VkBufferCreateInfo bi={ST(BUFFER_CREATE_INFO),.size=256,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};CHECK(vkCreateBuffer(dev,&bi,NULL,&buf));vkGetBufferMemoryRequirements(dev,buf,&mr);VkDeviceMemory bmem=alloc(mr,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);CHECK(vkBindBufferMemory(dev,buf,bmem,0));
-    uint32_t *out;CHECK(vkMapMemory(dev,bmem,0,VK_WHOLE_SIZE,0,(void**)&out));memset(out,0xcd,128);memcpy((char*)out+128,coords,sizeof(coords));memcpy((char*)out+192,pixels,sizeof(pixels));
+    uint32_t *out;CHECK(vkMapMemory(dev,bmem,0,VK_WHOLE_SIZE,0,(void**)&out));memset(out,0xcd,128);memcpy((char*)out+128,coords,sizeof(coords));
+    if (channels < 4) memcpy((char *)out + 192, packed, 4 * channels);
+    else memcpy((char *)out + 192, pixels, sizeof(pixels));
     VkDescriptorSetLayoutBinding bindings[2]={{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,&sampler},{1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,NULL}};
     VkDescriptorSetLayoutCreateInfo li={ST(DESCRIPTOR_SET_LAYOUT_CREATE_INFO),.bindingCount=2,.pBindings=bindings};VkDescriptorSetLayout dl;CHECK(vkCreateDescriptorSetLayout(dev,&li,NULL,&dl));
     VkDescriptorPoolSize sizes[2]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1}};VkDescriptorPoolCreateInfo pi={ST(DESCRIPTOR_POOL_CREATE_INFO),.maxSets=1,.poolSizeCount=2,.pPoolSizes=sizes};VkDescriptorPool pool;CHECK(vkCreateDescriptorPool(dev,&pi,NULL,&pool));

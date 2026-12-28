@@ -3,6 +3,7 @@
 Experimental Mesa **HASVK** and **ELK** patch series for **Intel Ivy Bridge (Gen7 / HD Graphics 4000)** integrated graphics on Linux, focused on Vulkan compatibility, reproducible GPU validation, and legacy gaming.
 
 > **Status:** Active research project. Accepted baseline is **Patch 005** pinned to `mesa-26.3.3` (`fdf425f62482414d8de33b623f2519819b5cb6a0`).
+> **Pending validation:** The series now ends with 005a. All previously recorded hardware results apply to the earlier builds.
 > IvyVK is an independent, AI-assisted project—not an official Mesa or Intel release, and not upstreamed.
 
 ---
@@ -26,8 +27,9 @@ Experimental Mesa **HASVK** and **ELK** patch series for **Intel Ivy Bridge (Gen
 | [004b.3](patches/ivyvk-004b3-vec4-dce.patch) | Fix ELK vec4 predicate liveness (intra- and inter-block) and null-destination writemasks |
 | [004d](patches/ivyvk-004d-vec4-const-u64.patch) | Fix ELK vec4 64-bit constant deduplication (`u64` bitwise compare instead of `f64`) |
 | [005](patches/ivyvk-005-pipeline-library.patch) | Opt-in standalone `VK_KHR_pipeline_library` rev 1 registration (no GPL creation/linking) |
+| [005a](patches/ivyvk-005a-swizzle-accumulator.patch) | Candidate fix for integer swizzle isolation and ELK accumulator masks |
 
-All six `IVYVK_EXPERIMENTAL_*` switches **default off**. The ELK fixes (`004b.2`, `004b.3`, `004d`) and internal push-constant plumbing (`003`) are always active in the built binary.
+All six `IVYVK_EXPERIMENTAL_*` switches **default off**. The ELK fixes (including the accumulator change in `005a`) and internal push-constant plumbing (`003`) are always active in the built binary.
 
 ---
 
@@ -50,11 +52,14 @@ set -eu
 ivy_dir="$HOME/.local/share/ivy-vk"
 mkdir -p "$ivy_dir/current" "$ivy_dir/cache" "$ivy_dir/backups"
 
-# Copy the built driver
-cp -f build-ivyvk/src/intel/vulkan_hasvk/libvulkan_intel_hasvk.so "$ivy_dir/current/"
+# Stage on the destination filesystem to preserve existing mappings.
+stage="$(mktemp -d "$ivy_dir/current/.stage.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+lib=libvulkan_intel_hasvk.so
+cp "build-ivyvk/src/intel/vulkan_hasvk/$lib" "$stage/$lib"
 
 # Generate a standalone user ICD manifest pointing at the installed library
-cat > "$ivy_dir/current/ivyvk_icd.x86_64.json" <<EOF
+cat > "$stage/ivyvk_icd.x86_64.json" <<EOF
 {
     "file_format_version": "1.0.0",
     "ICD": {
@@ -63,12 +68,17 @@ cat > "$ivy_dir/current/ivyvk_icd.x86_64.json" <<EOF
     }
 }
 EOF
+mv -f "$stage/$lib" "$ivy_dir/current/$lib"
+mv -f "$stage/ivyvk_icd.x86_64.json" "$ivy_dir/current/ivyvk_icd.x86_64.json"
 
 # Smoke check (all experimental switches off)
 env -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES \
     -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
     VK_DRIVER_FILES="$ivy_dir/current/ivyvk_icd.x86_64.json" \
-    MESA_SHADER_CACHE_DIR="$ivy_dir/cache" \
+    hasvk_report_vk_1_3_version=false MESA_SHADER_CACHE_DISABLE=true \
+    IVYVK_EXPERIMENTAL_BORDER_COLOR=0 IVYVK_EXPERIMENTAL_INT_BORDER=0 \
+    IVYVK_EXPERIMENTAL_PUSH256=0 IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=0 \
+    IVYVK_EXPERIMENTAL_INT64=0 IVYVK_EXPERIMENTAL_PIPELINE_LIBRARY=0 \
     timeout 20s vulkaninfo --summary
 )
 ```
@@ -92,7 +102,7 @@ your-app
 
 ## Backup & Rollback
 
-Because system Mesa is untouched, **unsetting `VK_DRIVER_FILES` immediately returns any app to stock system HASVK**.
+Restart the application with driver overrides cleared to use system Mesa. Running applications keep their existing driver mappings.
 
 ### Snapshot a known-good build before rebuilding
 
@@ -114,7 +124,12 @@ sha256sum "$ivy_dir/backups/$stamp/libvulkan_intel_hasvk.so" > "$ivy_dir/backups
 set -eu
 ivy_dir="$HOME/.local/share/ivy-vk"
 snap="YYYYMMDD-HHMMSS"   # pick a folder from ~/.local/share/ivy-vk/backups/
-cp -f "$ivy_dir/backups/$snap/libvulkan_intel_hasvk.so" "$ivy_dir/current/"
+stage="$(mktemp -d "$ivy_dir/current/.stage.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+lib=libvulkan_intel_hasvk.so
+sha256sum --check "$ivy_dir/backups/$snap/SHA256SUM"
+cp "$ivy_dir/backups/$snap/$lib" "$stage/$lib"
+mv -f "$stage/$lib" "$ivy_dir/current/$lib"
 rm -rf "$ivy_dir/cache"/*
 )
 ```
@@ -143,7 +158,7 @@ rm -rf "$HOME/.local/share/ivy-vk"
 - **Modern default Proton (DXVK 2.7+ / VKD3D-Proton):** Not supported. Gen7 lacks buffer device address and descriptor indexing; IvyVK does not change that.
 - **Native Vulkan 1.2:** Best fit, with accepted Patch 005's opt-in switches (all default off): `IVYVK_EXPERIMENTAL_PUSH256`, `IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT`, `IVYVK_EXPERIMENTAL_INT64`. Broader game/emulator coverage and performance gains are unproven; the only recorded native-Vulkan gameplay is a 90-second Godot 4 Forward Mobile session on the unpublished `W` (VS-wide) candidate.
 - **Legacy DXVK:** Historical D3D11 checks used earlier build 004b.3 with official DXVK 2.6.2 and `hasvk_report_vk_1_3_version=true` (reporting override only). DXVK 1.10.3, Sarek/forks and full Patch 005 DXVK play are not part of published validation.
-- **Candidate caveat:** `W` is outside the accepted eight-patch series and has an unresolved D3D11 `VK_ERROR_DEVICE_LOST`; it is not the reference IvyVK build.
+- **Candidate caveat:** `W` is outside the accepted Patch 005 baseline and has an unresolved D3D11 `VK_ERROR_DEVICE_LOST`; it is not the reference IvyVK build.
 - **Fallback:** For stubborn D3D9–D3D11 titles, Crocus OpenGL (`PROTON_USE_WINED3D=1`) remains an option; IvyVK leaves OpenGL untouched.
 
 ---
