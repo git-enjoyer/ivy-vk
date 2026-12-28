@@ -1,0 +1,174 @@
+diff --git a/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp b/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp
+index 7706a47..8489723 100644
+--- a/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp
++++ b/src/intel/compiler/elk/elk_test_vec4_dead_code_eliminate.cpp
+@@ -411,6 +411,30 @@ TEST_F(dead_code_eliminate_vec4_test, accumulator_and_flag_write_keeps_accumulat
+    EXPECT_FALSE(v->dead_code_eliminate());
+ }
+ 
++TEST_F(dead_code_eliminate_vec4_test, accumulator_preserves_partial_masks)
++{
++   const vec4_builder bld = vec4_builder(v).at_end();
++   const src_reg a(v, glsl_ivec4_type()), b(v, glsl_ivec4_type());
++   const dst_reg out = retype(dst_reg(MRF, 0), ELK_REGISTER_TYPE_D);
++   auto *x = bld.ADD(writemask(dst_reg(v, glsl_ivec4_type()), WRITEMASK_X), a, b);
++   auto *y = bld.ADD(writemask(dst_reg(v, glsl_ivec4_type()), WRITEMASK_Y), a, b);
++   const dst_reg xy = writemask(dst_reg(v, glsl_ivec4_type()), WRITEMASK_XY);
++   auto *both = bld.ADD(xy, a, b);
++   x->writes_accumulator = y->writes_accumulator = both->writes_accumulator = true;
++   x->conditional_mod = ELK_CONDITIONAL_NZ;
++   auto *use = bld.MOV(out, swizzle(src_reg(xy), ELK_SWIZZLE_XXXX));
++
++   dead_code_eliminate(v);
++   expect_instructions({x, y, both, use});
++   EXPECT_TRUE(x->dst.is_null());
++   EXPECT_TRUE(y->dst.is_null());
++   EXPECT_EQ(x->dst.writemask, WRITEMASK_X);
++   EXPECT_EQ(y->dst.writemask, WRITEMASK_Y);
++   EXPECT_EQ(x->conditional_mod, ELK_CONDITIONAL_NONE);
++   EXPECT_TRUE(both->dst.equals(xy));
++   EXPECT_FALSE(v->dead_code_eliminate());
++}
++
+ TEST_F(dead_code_eliminate_vec4_test, non_writemaskable_flag_write_keeps_full_mask)
+ {
+    const vec4_builder bld = vec4_builder(v).at_end();
+diff --git a/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp b/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp
+index 9cdbe0b..616d71b 100644
+--- a/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp
++++ b/src/intel/compiler/elk/elk_vec4_dead_code_eliminate.cpp
+@@ -63,7 +63,31 @@ vec4_visitor::dead_code_eliminate()
+                result_live[3] = result;
+             }
+ 
+-            if (inst->writes_flag(devinfo)) {
++            if (inst->writes_accumulator) {
++               /* Accumulator uses are implicit. Keep every original channel
++                * even when a subset of the register or flags is live.
++                */
++               const unsigned mask = inst->dst.writemask;
++               bool keep_dst = false, keep_flags = false;
++               for (unsigned c = 0; c < 4; c++) {
++                  if (mask & (1u << c)) {
++                     keep_dst |= result_live[c];
++                     keep_flags |= BITSET_TEST(flag_live, c);
++                  }
++               }
++
++               if (!keep_dst && !inst->dst.is_null()) {
++                  inst->dst = writemask(dst_reg(retype(elk_null_reg(), inst->dst.type)),
++                                        mask);
++                  progress = true;
++               }
++               if (!keep_flags && inst->writes_flag(devinfo) &&
++                   inst->conditional_mod != ELK_CONDITIONAL_NONE &&
++                   inst->opcode != ELK_OPCODE_CMP && inst->opcode != ELK_OPCODE_CMPN) {
++                  inst->conditional_mod = ELK_CONDITIONAL_NONE;
++                  progress = true;
++               }
++            } else if (inst->writes_flag(devinfo)) {
+                /* Independently calculate the usage of the flag components and
+                 * the destination value components.
+                 */
+@@ -83,21 +107,9 @@ vec4_visitor::dead_code_eliminate()
+ 
+                const uint8_t live_mask = flag_mask | dest_mask;
+                if (live_mask == 0) {
+-                  if (inst->writes_accumulator) {
+-                     if (!inst->dst.is_null()) {
+-                        progress = true;
+-                        inst->dst = dst_reg(retype(elk_null_reg(), inst->dst.type));
+-                     }
+-                     if (inst->opcode != ELK_OPCODE_CMP &&
+-                         inst->opcode != ELK_OPCODE_CMPN) {
+-                        progress = true;
+-                        inst->conditional_mod = ELK_CONDITIONAL_NONE;
+-                     }
+-                  } else {
+-                     inst->remove(block);
+-                     progress = true;
+-                     continue;
+-                  }
++                  inst->remove(block);
++                  progress = true;
++                  continue;
+                } else {
+                   if (inst->dst.writemask != live_mask) {
+                      progress = true;
+@@ -121,12 +133,8 @@ vec4_visitor::dead_code_eliminate()
+                      progress = true;
+ 
+                      if (inst->dst.writemask == 0) {
+-                        if (inst->writes_accumulator) {
+-                           inst->dst = dst_reg(retype(elk_null_reg(), inst->dst.type));
+-                        } else {
+-                           inst->opcode = ELK_OPCODE_NOP;
+-                           break;
+-                        }
++                        inst->opcode = ELK_OPCODE_NOP;
++                        break;
+                      }
+                   }
+                }
+diff --git a/src/intel/vulkan_hasvk/anv_descriptor_set.c b/src/intel/vulkan_hasvk/anv_descriptor_set.c
+index 292578f..727b808 100644
+--- a/src/intel/vulkan_hasvk/anv_descriptor_set.c
++++ b/src/intel/vulkan_hasvk/anv_descriptor_set.c
+@@ -1480,7 +1480,7 @@ anv_descriptor_set_write_image_view(struct anv_device *device,
+             (uint8_t)swiz.a,
+          };
+          const enum isl_format fmt = image_view->planes[p].isl.format;
+-         if (isl_format_has_int_channel(fmt)) {
++         if (device->physical->ivyvk_int_border && isl_format_has_int_channel(fmt)) {
+             const struct isl_format_layout *fmtl = isl_format_get_layout(fmt);
+             if (fmtl->channels.r.bits > 0) {
+                for (unsigned c = 0; c < 4; c++) {
+diff --git a/src/intel/vulkan_hasvk/anv_device.c b/src/intel/vulkan_hasvk/anv_device.c
+index 317280c..78fe121 100644
+--- a/src/intel/vulkan_hasvk/anv_device.c
++++ b/src/intel/vulkan_hasvk/anv_device.c
+@@ -1881,6 +1881,10 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
+       device->local_minor = 0;
+    }
+ 
++   /* Descriptor swizzles and immutable sampler lowering share one switch. */
++   device->ivyvk_int_border =
++      device->info.platform == INTEL_PLATFORM_IVB &&
++      debug_get_bool_option("IVYVK_EXPERIMENTAL_INT_BORDER", false);
+    get_device_extensions(device, &device->vk.supported_extensions);
+    get_features(device, &device->vk.supported_features);
+    get_properties(device, &device->vk.properties);
+diff --git a/src/intel/vulkan_hasvk/anv_private.h b/src/intel/vulkan_hasvk/anv_private.h
+index 9a04ffb..e28aecc 100644
+--- a/src/intel/vulkan_hasvk/anv_private.h
++++ b/src/intel/vulkan_hasvk/anv_private.h
+@@ -847,6 +847,7 @@ struct anv_physical_device {
+     struct anv_instance *                       instance;
+     char                                        path[20];
+     struct intel_device_info                      info;
++    bool                                        ivyvk_int_border;
+     bool                                        supports_48bit_addresses;
+     struct elk_compiler *                       compiler;
+     struct isl_device                           isl_dev;
+diff --git a/src/intel/vulkan_hasvk/genX_state.c b/src/intel/vulkan_hasvk/genX_state.c
+index 1079c13..c0b58fc 100644
+--- a/src/intel/vulkan_hasvk/genX_state.c
++++ b/src/intel/vulkan_hasvk/genX_state.c
+@@ -38,7 +38,6 @@
+ #include "vk_standard_sample_locations.h"
+ #include "vk_util.h"
+ #include "vk_format.h"
+-#include "util/u_debug.h"
+ 
+ static VkResult
+ init_render_queue_state(struct anv_queue *queue)
+@@ -403,8 +402,7 @@ VkResult genX(CreateSampler)(
+     * hardware state: other shader operations may still use this sampler.
+     */
+    sampler->ivyvk_int_border_probe =
+-      device->info->platform == INTEL_PLATFORM_IVB &&
+-      debug_get_bool_option("IVYVK_EXPERIMENTAL_INT_BORDER", false) &&
++      device->physical->ivyvk_int_border &&
+       pCreateInfo->pNext == NULL && pCreateInfo->flags == 0 &&
+       pCreateInfo->borderColor == VK_BORDER_COLOR_INT_OPAQUE_WHITE &&
+       pCreateInfo->minFilter == VK_FILTER_NEAREST &&

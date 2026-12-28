@@ -84,15 +84,43 @@ In `tests/push256-dynamic`:
 ```sh
 run_probe IVYVK_EXPERIMENTAL_PUSH256=1 timeout 20s ./compute 0 256 full256.comp.spv
 run_probe IVYVK_EXPERIMENTAL_PUSH256=1 IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=1 \
-    timeout 20s ./graphics vs 0 256 full256.vert.spv full256.frag.spv
+    timeout 20s ./graphics vs+fs 0 256 full256.vert.spv full256.frag.spv
 run_probe IVYVK_EXPERIMENTAL_VS_PUSH_INDIRECT=1 timeout 20s \
-    ./graphics vs 0 128 low128.vert.spv low128.frag.spv
+    ./graphics vs+fs 0 128 low128.vert.spv low128.frag.spv
 ```
 
-`graphics vs` here uses both vertex and fragment push accesses. `compute` only needs the larger-range switch when its range exceeds byte 128. For either executable use `128 128` with the matching `high128` shaders and enable the larger range. The low-range graphics case with the vertex workaround off is the historical expected mismatch on stock and on 004b.3. Static and dynamic push probes compare both a complete upload and a partial tail update.
+`graphics vs+fs` uses both vertex and fragment push accesses. Legacy `vs` and `fs` arguments warn and run the same combined case. `compute` only needs the larger-range switch when its range exceeds byte 128. For either executable use `128 128` with the matching `high128` shaders and enable the larger range. The low-range graphics case with the vertex workaround off is the historical expected mismatch on stock and on 004b.3. Static and dynamic push probes compare both a complete upload and a partial tail update.
+
+## Candidate 005a checks
+
+Build each fixture with its existing `build.sh` and use the `run_probe` function above. Run one command at a time in the named directory. These new cases have no recorded hardware results yet.
+
+In `tests/border-matrix`, check missing components with an explicit ABGR view. R8 should return (1, 0, 0, R) and RG8 should return (1, 0, G, R). The four outside samples use 1 for each present channel. Repeat without the switch on stock and candidate drivers to compare default behavior, including any historical mismatches.
+
+```sh
+run_probe IVYVK_EXPERIMENTAL_INT_BORDER=1 timeout 20s ./probe-matrix uint standard uint.spv r8
+run_probe IVYVK_EXPERIMENTAL_INT_BORDER=1 timeout 20s ./probe-matrix uint standard uint.spv rg8
+run_probe IVYVK_EXPERIMENTAL_INT_BORDER=1 timeout 20s ./probe-matrix sint standard sint.spv r8
+run_probe IVYVK_EXPERIMENTAL_INT_BORDER=1 timeout 20s ./probe-matrix sint standard sint.spv rg8
+```
+
+In `tests/push256-dynamic`, compare unsigned 64-bit addition, shifts and XOR against the CPU for both uploads. Use the specified 128-byte range with this shader.
+
+```sh
+run_probe IVYVK_EXPERIMENTAL_INT64=1 timeout 20s ./compute 0 128 int64.comp.spv --int64
+```
+
+In `tests/push256-graphics`, compare a complete pipeline with and without an empty library list. The second command enables the KHR extension and chains a zero-count library structure. Neither creates nor links a library.
+
+```sh
+run_probe timeout 20s ./probe vs 0 128 low128-vs.vert.spv low128-vs.frag.spv
+run_probe IVYVK_EXPERIMENTAL_PIPELINE_LIBRARY=1 timeout 20s ./probe vs 0 128 low128-vs.vert.spv low128-vs.frag.spv --empty-library
+```
+
+For negative controls, repeat the `--int64` and `--empty-library` commands with their switches off. Expect skip (77) on IvyVK when the capability is absent. A skip with the switch enabled needs investigation.
 
 ## Other validation sources
 
 The ELK vec4 unit tests live in [patch 004b.2](../patches/ivyvk-004b2-vec4-cmod.patch) and [patch 004b.3](../patches/ivyvk-004b3-vec4-dce.patch). The pinned Mesa tree defines `intel_compiler_elk_tests` under `-Dbuild-tests=true`; use a separate build configured for that target with the test dependencies. The release build recipe leaves that option off.
 
-The standalone Int64 and Patch 005 pipeline harnesses are not in this import. Their historical results are summarized in [Validation](../docs/VALIDATION.md).
+The focused checks above cover a subset of the historical Int64 and Patch 005 runs. The original full harnesses are unavailable in this import. Their historical results are summarized in [Validation](../docs/VALIDATION.md).

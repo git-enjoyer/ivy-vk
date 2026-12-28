@@ -18,9 +18,11 @@ static int parse_u32(const char *s,unsigned *out) { if(!s||!*s||*s=='-')return 0
 static uint32_t value(unsigned word) { return 0x13579bdfu ^ (0x9e3779b9u * (word+1u)); }
 int main(int argc,char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
-    if(argc!=4){fprintf(stderr,"Usage: %s 0|128 128|256 shader.spv\n",argv[0]);return 2;}
+    const int int64_mode = argc == 5 && !strcmp(argv[4], "--int64");
+    if(argc!=4 && !int64_mode){fprintf(stderr,"Usage: %s 0|128 128|256 shader.spv [--int64]\n",argv[0]);return 2;}
     unsigned offset=0,size=0; if(!parse_u32(argv[1],&offset)||!parse_u32(argv[2],&size))return 2;
     if(!((offset==0&&(size==128||size==256))||(offset==128&&size==128)))return 2;
+    if (int64_mode && (offset != 0 || size != 128)) return 2;
     VkApplicationInfo app={ST(APPLICATION_INFO),.pApplicationName="IvyVK push constant probe",.apiVersion=VK_API_VERSION_1_2};
     VkInstanceCreateInfo ici={ST(INSTANCE_CREATE_INFO),.pApplicationInfo=&app};VkInstance inst;CHECK(vkCreateInstance(&ici,NULL,&inst));
     uint32_t n=0;CHECK(vkEnumeratePhysicalDevices(inst,&n,NULL));if(n!=1){fprintf(stderr,"Select exactly one ICD (found %u devices)\n",n);return 2;}
@@ -30,7 +32,18 @@ int main(int argc,char **argv) {
     if(offset+size>props.limits.maxPushConstantsSize){puts("SKIP: requested range exceeds advertised limit");vkDestroyInstance(inst,NULL);return 77;}
     n=0;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,NULL);VkQueueFamilyProperties *qs=calloc(n,sizeof(*qs));if(!qs)return 2;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,qs);
     uint32_t qf=0;while(qf<n&&!(qs[qf].queueFlags&VK_QUEUE_COMPUTE_BIT))qf++;free(qs);if(qf==n)return 2;
-    float pr=1;VkDeviceQueueCreateInfo qi={ST(DEVICE_QUEUE_CREATE_INFO),.queueFamilyIndex=qf,.queueCount=1,.pQueuePriorities=&pr};VkDeviceCreateInfo di={ST(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};VkDevice dev;CHECK(vkCreateDevice(gpu,&di,NULL,&dev));VkQueue queue;vkGetDeviceQueue(dev,qf,0,&queue);
+    VkPhysicalDeviceFeatures enabled = {0};
+    if (int64_mode) {
+        VkPhysicalDeviceFeatures available;
+        vkGetPhysicalDeviceFeatures(gpu, &available);
+        if (!available.shaderInt64) {
+            puts("SKIP: shaderInt64 unavailable");
+            vkDestroyInstance(inst, NULL);
+            return 77;
+        }
+        enabled.shaderInt64 = VK_TRUE;
+    }
+    float pr=1;VkDeviceQueueCreateInfo qi={ST(DEVICE_QUEUE_CREATE_INFO),.queueFamilyIndex=qf,.queueCount=1,.pQueuePriorities=&pr};VkDeviceCreateInfo di={ST(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi,.pEnabledFeatures=&enabled};VkDevice dev;CHECK(vkCreateDevice(gpu,&di,NULL,&dev));VkQueue queue;vkGetDeviceQueue(dev,qf,0,&queue);
     const unsigned lanes=8,words=size/4;const VkDeviceSize outsize=lanes*size;
     VkDeviceSize stride=outsize,align=props.limits.minStorageBufferOffsetAlignment;
     if(align>1)stride=(stride+align-1)/align*align;
@@ -49,6 +62,37 @@ int main(int argc,char **argv) {
     vkCmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,offset+size-16,16,tail);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&ds[1],0,NULL);vkCmdDispatch(cmd,1,1,1);
     mb.dstAccessMask=VK_ACCESS_HOST_READ_BIT;vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&mb,0,NULL,0,NULL);CHECK(vkEndCommandBuffer(cmd));
     VkFenceCreateInfo fi={ST(FENCE_CREATE_INFO)};VkFence fence;CHECK(vkCreateFence(dev,&fi,NULL,&fence));VkSubmitInfo sub={ST(SUBMIT_INFO),.commandBufferCount=1,.pCommandBuffers=&cmd};CHECK(vkQueueSubmit(queue,1,&sub,fence));CHECK(vkWaitForFences(dev,1,&fence,VK_TRUE,5000000000ull));
-    unsigned errors=0;for(unsigned r=0;r<2;r++){unsigned bad=0;const uint32_t *out=(const uint32_t*)((const char*)map+r*stride);for(unsigned l=0;l<lanes;l++)for(unsigned j=0;j<words;j++){uint32_t want=(r&&j>=words-4)?tail[j-(words-4)]:data[j];if(out[l*words+j]!=want){if(bad<12)printf("dispatch=%u lane=%u byte=%u got=%08x expected=%08x FAIL\n",r,l,offset+j*4,out[l*words+j],want);bad++;}}printf("dispatch %u: %u/%u values correct (%s)\n",r,lanes*words-bad,lanes*words,r?"partial tail update":"full upload");errors+=bad;}
+    unsigned errors = 0;
+    for (unsigned r = 0; r < 2; ++r) {
+        const uint32_t *out = (const uint32_t *)((const char *)map + r * stride);
+        uint32_t expected[64];
+        memcpy(expected, data, size);
+        if (r) memcpy(expected + words - 4, tail, sizeof(tail));
+        if (int64_mode) {
+            for (unsigned j = 0; j < words; j += 4) {
+                uint32_t *v = expected + j;
+                uint64_t a = v[0] | ((uint64_t)v[1] << 32);
+                uint64_t b = v[2] | ((uint64_t)v[3] << 32);
+                uint64_t sum = a + b, mix = (a << 37) ^ (b >> 13);
+                v[0] = (uint32_t)sum;
+                v[1] = (uint32_t)(sum >> 32);
+                v[2] = (uint32_t)mix;
+                v[3] = (uint32_t)(mix >> 32);
+            }
+        }
+        unsigned bad = 0;
+        for (unsigned l = 0; l < lanes; ++l) {
+            for (unsigned j = 0; j < words; ++j) {
+                uint32_t got = out[l * words + j];
+                if (got == expected[j]) continue;
+                if (bad++ < 12)
+                    printf("dispatch=%u lane=%u byte=%u got=%08x expected=%08x FAIL\n",
+                           r, l, offset + j * 4, got, expected[j]);
+            }
+        }
+        printf("dispatch %u: %u/%u values correct (%s)\n", r, lanes * words - bad,
+               lanes * words, r ? "partial tail update" : "full upload");
+        errors += bad;
+    }
     vkDestroyFence(dev,fence,NULL);vkDestroyCommandPool(dev,cp,NULL);vkDestroyPipeline(dev,pipe,NULL);vkDestroyShaderModule(dev,sm,NULL);vkDestroyPipelineLayout(dev,pl,NULL);vkDestroyDescriptorPool(dev,pool,NULL);vkDestroyDescriptorSetLayout(dev,dl,NULL);vkUnmapMemory(dev,mem);vkDestroyBuffer(dev,buf,NULL);vkFreeMemory(dev,mem,NULL);vkDestroyDevice(dev,NULL);vkDestroyInstance(inst,NULL);printf("RESULT: %s\n",errors?"FAIL":"PASS");return errors?1:0;
 }

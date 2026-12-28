@@ -30,7 +30,8 @@ static VkShaderModule shader(VkDevice dev,const char *path) {
 }
 int main(int argc,char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
-    if(argc!=6){fprintf(stderr,"Usage: %s vs|fs offset size vertex.spv fragment.spv\n",argv[0]);return 2;}
+    const int library = argc == 7 && !strcmp(argv[6], "--empty-library");
+    if(argc!=6 && !library){fprintf(stderr,"Usage: %s vs|fs offset size vertex.spv fragment.spv [--empty-library]\n",argv[0]);return 2;}
     int vs=!strcmp(argv[1],"vs");
     if(!vs&&strcmp(argv[1],"fs"))return 2;
     unsigned offset=0,size=0; if(!parse_u32(argv[2],&offset)||!parse_u32(argv[3],&size))return 2;
@@ -50,7 +51,29 @@ int main(int argc,char **argv) {
     if((fp.optimalTilingFeatures&needed)!=needed){puts("SKIP: integer color attachment unavailable");vkDestroyInstance(inst,NULL);return 77;}
     n=0;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,NULL);VkQueueFamilyProperties *qs=calloc(n,sizeof(*qs));if(!qs)return 2;vkGetPhysicalDeviceQueueFamilyProperties(gpu,&n,qs);
     uint32_t qf=0;while(qf<n&&!(qs[qf].queueFlags&VK_QUEUE_GRAPHICS_BIT))qf++;free(qs);if(qf==n)return 2;
-    float pr=1;VkDeviceQueueCreateInfo qi={ST(DEVICE_QUEUE_CREATE_INFO),.queueFamilyIndex=qf,.queueCount=1,.pQueuePriorities=&pr};VkDeviceCreateInfo di={ST(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};VkDevice dev;CHECK(vkCreateDevice(gpu,&di,NULL,&dev));VkQueue queue;vkGetDeviceQueue(dev,qf,0,&queue);
+    const char *extension = VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME;
+    if (library) {
+        uint32_t count = 0;
+        CHECK(vkEnumerateDeviceExtensionProperties(gpu, NULL, &count, NULL));
+        VkExtensionProperties *props_list = calloc(count, sizeof(*props_list));
+        if (count && !props_list) return 2;
+        if (count)
+            CHECK(vkEnumerateDeviceExtensionProperties(gpu, NULL, &count, props_list));
+        unsigned revision = 0;
+        for (uint32_t i = 0; i < count; ++i)
+            if (!strcmp(props_list[i].extensionName, extension))
+                revision = props_list[i].specVersion;
+        free(props_list);
+        if (!revision) {
+            puts("SKIP: VK_KHR_pipeline_library unavailable");
+            vkDestroyInstance(inst, NULL);
+            return 77;
+        }
+        printf("VK_KHR_pipeline_library revision %u, empty library list\n", revision);
+    }
+    float pr=1;VkDeviceQueueCreateInfo qi={ST(DEVICE_QUEUE_CREATE_INFO),.queueFamilyIndex=qf,.queueCount=1,.pQueuePriorities=&pr};VkDeviceCreateInfo di={ST(DEVICE_CREATE_INFO),.queueCreateInfoCount=1,.pQueueCreateInfos=&qi,
+        .enabledExtensionCount=library ? 1u : 0u,
+        .ppEnabledExtensionNames=library ? &extension : NULL};VkDevice dev;CHECK(vkCreateDevice(gpu,&di,NULL,&dev));VkQueue queue;vkGetDeviceQueue(dev,qf,0,&queue);
     VkImageCreateInfo ii={ST(IMAGE_CREATE_INFO),.imageType=VK_IMAGE_TYPE_2D,.format=format,.extent={width,height,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,.tiling=VK_IMAGE_TILING_OPTIMAL,.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
     VkImage image;CHECK(vkCreateImage(dev,&ii,NULL,&image));VkMemoryRequirements mr;vkGetImageMemoryRequirements(dev,image,&mr);
     VkPhysicalDeviceMemoryProperties mp;vkGetPhysicalDeviceMemoryProperties(gpu,&mp);uint32_t mt=0;while(mt<mp.memoryTypeCount&&!(mr.memoryTypeBits&(1u<<mt)))mt++;if(mt==mp.memoryTypeCount)return 2;
@@ -74,7 +97,9 @@ int main(int argc,char **argv) {
     VkPipelineColorBlendAttachmentState ba={.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT};
     VkPipelineColorBlendStateCreateInfo cb={ST(PIPELINE_COLOR_BLEND_STATE_CREATE_INFO),.attachmentCount=1,.pAttachments=&ba};
     VkDynamicState dyn=VK_DYNAMIC_STATE_SCISSOR;VkPipelineDynamicStateCreateInfo dy={ST(PIPELINE_DYNAMIC_STATE_CREATE_INFO),.dynamicStateCount=1,.pDynamicStates=&dyn};
-    VkGraphicsPipelineCreateInfo gi={ST(GRAPHICS_PIPELINE_CREATE_INFO),.stageCount=2,.pStages=ss,.pVertexInputState=&vin,.pInputAssemblyState=&ia,.pViewportState=&vps,.pRasterizationState=&rs,.pMultisampleState=&ms,.pColorBlendState=&cb,.pDynamicState=&dy,.layout=pl,.renderPass=rp,.subpass=0};
+    VkPipelineLibraryCreateInfoKHR empty = {ST(PIPELINE_LIBRARY_CREATE_INFO_KHR)};
+    VkGraphicsPipelineCreateInfo gi={ST(GRAPHICS_PIPELINE_CREATE_INFO),
+        .pNext=library ? &empty : NULL,.stageCount=2,.pStages=ss,.pVertexInputState=&vin,.pInputAssemblyState=&ia,.pViewportState=&vps,.pRasterizationState=&rs,.pMultisampleState=&ms,.pColorBlendState=&cb,.pDynamicState=&dy,.layout=pl,.renderPass=rp,.subpass=0};
     VkPipeline pipe;CHECK(vkCreateGraphicsPipelines(dev,VK_NULL_HANDLE,1,&gi,NULL,&pipe));
     VkCommandPoolCreateInfo cpi={ST(COMMAND_POOL_CREATE_INFO),.queueFamilyIndex=qf};VkCommandPool cp;CHECK(vkCreateCommandPool(dev,&cpi,NULL,&cp));VkCommandBufferAllocateInfo ca={ST(COMMAND_BUFFER_ALLOCATE_INFO),.commandPool=cp,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};VkCommandBuffer cmd;CHECK(vkAllocateCommandBuffers(dev,&ca,&cmd));VkCommandBufferBeginInfo begin={ST(COMMAND_BUFFER_BEGIN_INFO),.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};CHECK(vkBeginCommandBuffer(cmd,&begin));
     uint32_t data[64],tail[4];for(unsigned j=0;j<words;j++)data[j]=value(offset/4+j);for(unsigned j=0;j<4;j++)tail[j]=data[words-4+j]^0xa5a5a5a5u;

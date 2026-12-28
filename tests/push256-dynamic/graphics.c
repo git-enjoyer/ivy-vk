@@ -30,11 +30,13 @@ static VkShaderModule shader(VkDevice dev,const char *path) {
 }
 int main(int argc,char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
-    if(argc!=6){fprintf(stderr,"Usage: %s vs+fs|vs|fs offset size vertex.spv fragment.spv\n",argv[0]);return 2;}
+    if(argc!=6){fprintf(stderr,"Usage: %s vs+fs offset size vertex.spv fragment.spv\n",argv[0]);return 2;}
     /* This combined fixture always exercises both vertex and fragment dynamic push reads;
      * accept legacy "vs" and "fs" positional tokens for compatibility with recorded invocations.
      */
     if(strcmp(argv[1],"vs")&&strcmp(argv[1],"fs")&&strcmp(argv[1],"vs+fs"))return 2;
+    if (strcmp(argv[1], "vs+fs"))
+        fprintf(stderr, "Legacy argument '%s' runs both stages. Use vs+fs.\n", argv[1]);
     unsigned offset=0,size=0; if(!parse_u32(argv[2],&offset)||!parse_u32(argv[3],&size))return 2;
     if(!((offset==0&&(size==128||size==256))||(offset==128&&size==128)))return 2;
     VkShaderStageFlags stage=VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
